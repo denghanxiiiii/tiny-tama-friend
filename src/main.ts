@@ -24,8 +24,23 @@ const importPetButton = document.querySelector<HTMLButtonElement>("#import-pet-i
 const petImageInput = document.querySelector<HTMLInputElement>("#pet-image-input");
 const closeAddPanelButton = document.querySelector<HTMLButtonElement>("#close-add-panel");
 const closeMenuButton = document.querySelector<HTMLButtonElement>("#close-menu");
+const quitAppButton = document.querySelector<HTMLButtonElement>("#quit-app");
+const scalePetButton = document.querySelector<HTMLButtonElement>("#scale-pet");
+const scaleController = document.querySelector<HTMLElement>("#scale-controller");
+const scaleMinusButton = document.querySelector<HTMLButtonElement>("#scale-minus");
+const scalePlusButton = document.querySelector<HTMLButtonElement>("#scale-plus");
+const scalePercentLabel = document.querySelector<HTMLSpanElement>("#scale-percent");
+const scaleSlider = document.querySelector<HTMLInputElement>("#scale-slider");
+const scaleResetButton = document.querySelector<HTMLButtonElement>("#scale-reset");
 const closePetButton = document.querySelector<HTMLButtonElement>("#close-pet");
 const toast = document.querySelector<HTMLDivElement>("#toast");
+
+const PET_BASE_SIZE = 140;
+const PET_MIN_SCALE = 60;
+const PET_MAX_SCALE = 170;
+const PET_SCALE_STEP = 10;
+const PET_MIN_SIZE = Math.round((PET_BASE_SIZE * PET_MIN_SCALE) / 100);
+const PET_MAX_SIZE = Math.round((PET_BASE_SIZE * PET_MAX_SCALE) / 100);
 
 const petExpressions = [
   "/pet/pet1.png",
@@ -67,11 +82,15 @@ let toastTimer: number | undefined;
 let lastPointerX = window.innerWidth / 2;
 let lastPointerY = window.innerHeight / 2;
 let clickTimer: number | undefined;
+let happyTimer: number | undefined;
+let swayTimer: number | undefined;
 let pointerStart: { pointerId: number; x: number; y: number } | null = null;
 let suppressClick = false;
 let addInProgress = false;
+let appExiting = false;
 let randomBehaviorTimer: number | undefined;
 let blinkTimer: number | undefined;
+let scaleHideTimer: number | undefined;
 let isBlinking = false;
 let menuWindowState: {
   x: number;
@@ -123,6 +142,139 @@ function withTimeout<T>(
   });
 }
 
+function petSizeFromPercent(percent: number): number {
+  return Math.round((PET_BASE_SIZE * percent) / 100);
+}
+
+function percentFromPetSize(size: number): number {
+  return Math.round((size / PET_BASE_SIZE) * 100);
+}
+
+function clampScalePercent(percent: number): number {
+  return Math.max(PET_MIN_SCALE, Math.min(PET_MAX_SCALE, Math.round(percent)));
+}
+
+function scaleStorageKey(): string {
+  return `tinytama.petScale.${appWindow.label}`;
+}
+
+function loadSavedPetScale(): number {
+  try {
+    const raw = window.localStorage.getItem(scaleStorageKey());
+    if (raw !== null) {
+      const percent = Number(raw);
+      if (Number.isFinite(percent)) {
+        return clampScalePercent(percent);
+      }
+    }
+  } catch {
+    // 本地存储不可用时使用默认大小。
+  }
+  return 100;
+}
+
+function savePetScale(percent: number) {
+  try {
+    window.localStorage.setItem(
+        scaleStorageKey(),
+        String(clampScalePercent(percent))
+    );
+  } catch {
+    // 本地存储不可用时忽略保存失败。
+  }
+}
+
+function updateScaleControllerUI() {
+  const percent = percentFromPetSize(petSize);
+
+  if (scalePercentLabel) {
+    scalePercentLabel.textContent = `${percent}%`;
+  }
+  if (scaleSlider) {
+    scaleSlider.min = String(PET_MIN_SCALE);
+    scaleSlider.max = String(PET_MAX_SCALE);
+    scaleSlider.value = String(percent);
+  }
+  if (scaleMinusButton) {
+    scaleMinusButton.disabled = percent <= PET_MIN_SCALE;
+  }
+  if (scalePlusButton) {
+    scalePlusButton.disabled = percent >= PET_MAX_SCALE;
+  }
+}
+
+function hideScaleController() {
+  if (scaleHideTimer !== undefined) {
+    window.clearTimeout(scaleHideTimer);
+    scaleHideTimer = undefined;
+  }
+  scaleController?.classList.remove("open");
+  scaleController?.setAttribute("aria-hidden", "true");
+}
+
+function scheduleScaleControllerHide(delay = 1500) {
+  if (scaleHideTimer !== undefined) {
+    window.clearTimeout(scaleHideTimer);
+  }
+  scaleHideTimer = window.setTimeout(() => {
+    scaleHideTimer = undefined;
+    hideScaleController();
+  }, delay);
+}
+
+function showScaleController() {
+  if (appExiting || !scaleController || addPanel?.classList.contains("open")) return;
+
+  scaleController.classList.add("open");
+  scaleController.setAttribute("aria-hidden", "false");
+  updateScaleControllerUI();
+  scheduleScaleControllerHide(4000);
+}
+
+function applyPetSize(
+    size: number,
+    options: { resizeWindow?: boolean; save?: boolean } = {}
+): Promise<void> {
+  const { resizeWindow = true, save = true } = options;
+  petSize = Math.max(
+      PET_MIN_SIZE,
+      Math.min(PET_MAX_SIZE, Math.round(size))
+  );
+
+  if (petImage) {
+    petImage.style.width = `${petSize}px`;
+    petImage.style.height = `${petSize}px`;
+  }
+
+  updateScaleControllerUI();
+
+  if (save) {
+    savePetScale(percentFromPetSize(petSize));
+  }
+
+  if (!resizeWindow) {
+    return Promise.resolve();
+  }
+
+  return appWindow
+      .setSize(new LogicalSize(petSize + 60, petSize + 60))
+      .catch((error) => {
+        console.error("调整窗口大小失败：", error);
+        diagnosticLog("pet scale resize failed", {
+          error: formatError(error),
+          petSize,
+        });
+      });
+}
+
+function adjustScaleBy(deltaPercent: number) {
+  const nextPercent = clampScalePercent(
+      percentFromPetSize(petSize) + deltaPercent
+  );
+  void applyPetSize(petSizeFromPercent(nextPercent));
+  scheduleScaleControllerHide();
+}
+
 function showToast(message: string) {
   if (!toast) return;
 
@@ -172,6 +324,35 @@ function clearBlink(restore = false) {
   }
 }
 
+function cleanupBeforeExit() {
+  clearRandomBehavior();
+  clearBlink();
+  hideScaleController();
+
+  if (toastTimer !== undefined) {
+    window.clearTimeout(toastTimer);
+    toastTimer = undefined;
+  }
+  if (clickTimer !== undefined) {
+    window.clearTimeout(clickTimer);
+    clickTimer = undefined;
+  }
+  if (happyTimer !== undefined) {
+    window.clearTimeout(happyTimer);
+    happyTimer = undefined;
+  }
+  if (swayTimer !== undefined) {
+    window.clearTimeout(swayTimer);
+    swayTimer = undefined;
+  }
+
+  pointerStart = null;
+  suppressClick = false;
+  pet?.classList.remove("happy");
+  petImage?.classList.remove("sway", "blink");
+  // 当前 WebView 的事件监听器会在 Tauri 退出时随 WebView 一起销毁。
+}
+
 function triggerBlink() {
   if (!petImage || isBlinking || !animationAllowed()) return;
   if (pet?.classList.contains("happy")) return;
@@ -208,7 +389,11 @@ function triggerRandomBehavior() {
   void petImage.offsetWidth;
   petImage.classList.add("sway");
 
-  window.setTimeout(() => {
+  if (swayTimer !== undefined) {
+    window.clearTimeout(swayTimer);
+  }
+  swayTimer = window.setTimeout(() => {
+    swayTimer = undefined;
     petImage?.classList.remove("sway");
   }, 1500);
 }
@@ -590,7 +775,11 @@ function setExpression(index: number, animate = true) {
     void pet.offsetWidth;
     pet.classList.add("happy");
 
-    setTimeout(() => {
+    if (happyTimer !== undefined) {
+      window.clearTimeout(happyTimer);
+    }
+    happyTimer = window.setTimeout(() => {
+      happyTimer = undefined;
       pet.classList.remove("happy");
     }, 500);
   }
@@ -705,9 +894,12 @@ function setPanelOpen(open: boolean) {
   addPanel?.classList.toggle("open", open);
   addPanel?.setAttribute("aria-hidden", String(!open));
 
-  if (open && petCountInput) {
-    petCountInput.focus();
-    petCountInput.select();
+  if (open) {
+    hideScaleController();
+    if (petCountInput) {
+      petCountInput.focus();
+      petCountInput.select();
+    }
   }
 
   if (!open) {
@@ -752,6 +944,28 @@ async function loadInitialCustomImage() {
 if (hasInitialCustomImage && petImage) {
   petImage.style.visibility = "hidden";
 }
+
+const savedScalePercent = loadSavedPetScale();
+petSize = petSizeFromPercent(savedScalePercent);
+
+if (petImage) {
+  petImage.style.width = `${petSize}px`;
+  petImage.style.height = `${petSize}px`;
+}
+
+if (savedScalePercent !== 100) {
+  void appWindow
+      .setSize(new LogicalSize(petSize + 60, petSize + 60))
+      .catch((error) => {
+        console.error("恢复桌宠大小失败：", error);
+        diagnosticLog("pet scale restore failed", {
+          error: formatError(error),
+          savedScalePercent,
+        });
+      });
+}
+
+updateScaleControllerUI();
 
 setExpression(currentExpression, false);
 buildThumbnails();
@@ -851,7 +1065,7 @@ if (pet && petImage) {
     void openMenuAt(event.clientX, event.clientY);
   });
 
-  // 按住 Command + 触控板滑动，调整桌宠大小
+  // 兼容旧缩放方式：macOS 使用 Command + 滚轮，Windows 使用 Ctrl + 滚轮。
   window.addEventListener(
       "wheel",
       async (event) => {
@@ -865,17 +1079,10 @@ if (pet && petImage) {
         }
 
         const change = event.deltaY < 0 ? 10 : -10;
-        petSize = Math.max(80, Math.min(240, petSize + change));
+        await applyPetSize(petSize + change);
 
-        petImage.style.width = `${petSize}px`;
-        petImage.style.height = `${petSize}px`;
-
-        try {
-          await appWindow.setSize(
-              new LogicalSize(petSize + 60, petSize + 60)
-          );
-        } catch (error) {
-          console.error("调整窗口大小失败：", error);
+        if (scaleController?.classList.contains("open")) {
+          scheduleScaleControllerHide();
         }
       },
       { passive: false }
@@ -888,6 +1095,34 @@ closeAddPanelButton?.addEventListener("click", () => {
 
 closeMenuButton?.addEventListener("click", () => {
   setPanelOpen(false);
+});
+
+scalePetButton?.addEventListener("click", async () => {
+  diagnosticLog("scale menu click");
+  setPanelOpen(false);
+  await restoreMenuWindow();
+  showScaleController();
+});
+
+scaleMinusButton?.addEventListener("click", () => {
+  adjustScaleBy(-PET_SCALE_STEP);
+});
+
+scalePlusButton?.addEventListener("click", () => {
+  adjustScaleBy(PET_SCALE_STEP);
+});
+
+scaleSlider?.addEventListener("input", () => {
+  const percent = Number(scaleSlider.value);
+  if (!Number.isFinite(percent)) return;
+
+  void applyPetSize(petSizeFromPercent(percent));
+  scheduleScaleControllerHide();
+});
+
+scaleResetButton?.addEventListener("click", () => {
+  void applyPetSize(PET_BASE_SIZE);
+  scheduleScaleControllerHide();
 });
 
 addPetsButton?.addEventListener("click", async () => {
@@ -1041,9 +1276,40 @@ closePetButton?.addEventListener("click", async () => {
 
   try {
     await invoke("close_pet");
+    try {
+      window.localStorage.removeItem(scaleStorageKey());
+    } catch {
+      // 窗口销毁前清理失败不影响关闭流程。
+    }
   } catch (error) {
     showToast(formatError(error));
     await updatePetCount();
+  }
+});
+
+quitAppButton?.addEventListener("click", async () => {
+  if (appExiting) return;
+
+  appExiting = true;
+  diagnosticLog("quit app click");
+
+  if (quitAppButton) {
+    quitAppButton.disabled = true;
+    quitAppButton.textContent = "正在退出…";
+  }
+
+  cleanupBeforeExit();
+
+  try {
+    await invoke("quit_app");
+  } catch (error) {
+    appExiting = false;
+    if (quitAppButton) {
+      quitAppButton.disabled = false;
+      quitAppButton.textContent = "退出应用";
+    }
+    diagnosticLog("quit_app failed", { error: formatError(error) });
+    showToast(formatError(error));
   }
 });
 
@@ -1066,6 +1332,16 @@ document.addEventListener("pointerdown", (event) => {
   if (target instanceof Node && addPanel.contains(target)) return;
 
   setPanelOpen(false);
+});
+
+// 点击缩放控制器外部时立即收起，避免遮挡桌宠交互。
+document.addEventListener("pointerdown", (event) => {
+  if (!scaleController?.classList.contains("open")) return;
+
+  const target = event.target;
+  if (target instanceof Node && scaleController.contains(target)) return;
+
+  hideScaleController();
 });
 
 window.addEventListener("focus", () => {

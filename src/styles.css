@@ -274,6 +274,25 @@ body {
   background: #fff0f7;
 }
 
+.scale-pet-button {
+  flex-shrink: 0;
+  width: 100%;
+  margin-top: 12px;
+  padding: 8px 12px;
+  border: 1px solid #d8d2f0;
+  border-radius: 8px;
+  background: #f7f5ff;
+  color: #6a5c9a;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.scale-pet-button:hover {
+  background: #eeebff;
+}
+
 .close-pet-button {
   flex-shrink: 0;
   width: 100%;
@@ -298,6 +317,30 @@ body {
   cursor: not-allowed;
 }
 
+.quit-app-button {
+  flex-shrink: 0;
+  width: 100%;
+  margin-top: 10px;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: #d94b56;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.quit-app-button:hover:not(:disabled) {
+  background: #c33a45;
+}
+
+.quit-app-button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
 .close-menu-button {
   flex-shrink: 0;
   width: 100%;
@@ -314,6 +357,98 @@ body {
 }
 
 .close-menu-button:hover {
+  background: #eee6ea;
+}
+
+.scale-controller {
+  position: fixed;
+  left: 50%;
+  bottom: 6px;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: min(220px, calc(100vw - 12px));
+  box-sizing: border-box;
+  padding: 7px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.98);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+  color: #4f3b46;
+  font-family: "Hiragino Maru Gothic ProN", "PingFang SC", sans-serif;
+  font-size: 12px;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 8px);
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+.scale-controller.open {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate(-50%, 0);
+}
+
+.scale-controller-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.scale-step-button {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #ffeaf4;
+  color: #b95b7e;
+  font-family: inherit;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.scale-step-button:hover:not(:disabled) {
+  background: #ffd9e8;
+}
+
+.scale-step-button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.scale-percent {
+  flex: 1;
+  text-align: center;
+  color: #6f5a66;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.scale-slider {
+  width: 100%;
+  margin: 0;
+  accent-color: #e581aa;
+}
+
+.scale-reset-button {
+  width: 100%;
+  padding: 4px 8px;
+  border: 1px solid #e6d6dd;
+  border-radius: 7px;
+  background: #f7f2f4;
+  color: #6f5a66;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.scale-reset-button:hover {
   background: #eee6ea;
 }
 

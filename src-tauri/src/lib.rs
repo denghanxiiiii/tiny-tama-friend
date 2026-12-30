@@ -384,6 +384,25 @@ fn get_pet_image_data(window: WebviewWindow) -> Option<String> {
 }
 
 #[tauri::command]
+fn quit_app(app: AppHandle, window: WebviewWindow) {
+    let label = window.label().to_string();
+    let window_count = app.webview_windows().len();
+
+    diag_log!(
+        &app,
+        &label,
+        "quit_app requested windows={}",
+        window_count
+    );
+
+    if let Ok(mut images) = custom_pet_images().lock() {
+        images.clear();
+    }
+
+    app.exit(0);
+}
+
+#[tauri::command]
 fn write_diagnostic_log(app: AppHandle, window: WebviewWindow, message: String) {
     append_log(&app, "frontend", Some(window.label()), &message);
 }
@@ -477,6 +496,7 @@ pub fn run() {
             spawn_pets,
             get_pet_image_data,
             write_diagnostic_log,
+            quit_app,
             close_pet,
             pet_count
         ])
