@@ -12,6 +12,7 @@ declare global {
 }
 
 const appWindow = getCurrentWindow();
+const isMacOS = /Mac/i.test(navigator.platform || navigator.userAgent);
 const pet = document.querySelector<HTMLDivElement>("#pet");
 const petImage = document.querySelector<HTMLImageElement>(".pet-image");
 const addPanel = document.querySelector<HTMLElement>("#add-panel");
@@ -68,6 +69,7 @@ let lastPointerY = window.innerHeight / 2;
 let clickTimer: number | undefined;
 let pointerStart: { pointerId: number; x: number; y: number } | null = null;
 let suppressClick = false;
+let addInProgress = false;
 let randomBehaviorTimer: number | undefined;
 let blinkTimer: number | undefined;
 let isBlinking = false;
@@ -95,6 +97,29 @@ function diagnosticLog(event: string, details: Record<string, unknown> = {}) {
     message: `${event} ${JSON.stringify({ time, ...details })}`,
   }).catch(() => {
     // 日志写入失败不能影响宠物功能。
+  });
+}
+
+function withTimeout<T>(
+    promise: Promise<T>,
+    timeoutMs: number,
+    message: string
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      reject(new Error(message));
+    }, timeoutMs);
+
+    promise.then(
+        (value) => {
+          window.clearTimeout(timer);
+          resolve(value);
+        },
+        (error) => {
+          window.clearTimeout(timer);
+          reject(error);
+        }
+    );
   });
 }
 
@@ -830,7 +855,7 @@ if (pet && petImage) {
   window.addEventListener(
       "wheel",
       async (event) => {
-        if (!event.metaKey) return;
+        if (!(isMacOS ? event.metaKey : event.ctrlKey)) return;
 
         event.preventDefault();
 
@@ -867,6 +892,11 @@ closeMenuButton?.addEventListener("click", () => {
 
 addPetsButton?.addEventListener("click", async () => {
   diagnosticLog("add button click");
+  if (addInProgress) {
+    diagnosticLog("add button ignored", { reason: "in-progress" });
+    return;
+  }
+
   const rawCount = Number(petCountInput?.value ?? "1");
   const count = Number.isFinite(rawCount) ? Math.floor(rawCount) : 1;
 
@@ -880,33 +910,49 @@ addPetsButton?.addEventListener("click", async () => {
     return;
   }
 
+  addInProgress = true;
+  const operationStarted = performance.now();
+  const originalLabel = addPetsButton?.textContent ?? "添加";
+
   if (addPetsButton) {
     addPetsButton.disabled = true;
+    addPetsButton.textContent = "添加中…";
+    addPetsButton.setAttribute("aria-busy", "true");
   }
+
+  let success = false;
 
   try {
     const selectedImage = petExpressions[selectedImageIndex];
     const isCustomImage = selectedImage?.startsWith("data:") === true;
+    const timeoutMs = Math.min(120000, 15000 + count * 1000);
+
     diagnosticLog("spawn_pets invoke start", {
       source: "add-button",
       count,
       imageIndex: isCustomImage ? 0 : selectedImageIndex,
       imageDataLength: isCustomImage ? selectedImage?.length ?? 0 : 0,
     });
-    const labels = await invoke<string[]>("spawn_pets", {
-      count,
-      imageIndex: isCustomImage ? 0 : selectedImageIndex,
-      imageData: isCustomImage ? selectedImage : null,
-    });
+
+    const labels = await withTimeout(
+        invoke<string[]>("spawn_pets", {
+          count,
+          imageIndex: isCustomImage ? 0 : selectedImageIndex,
+          imageData: isCustomImage ? selectedImage : null,
+        }),
+        timeoutMs,
+        `添加宠物超时（${Math.round(timeoutMs / 1000)} 秒），请重试或重启应用`
+    );
+
+    success = true;
     diagnosticLog("spawn_pets invoke done", {
       source: "add-button",
       labels,
     });
     showToast(`已添加 ${labels.length} 个桌宠`);
     setPanelOpen(false);
-    diagnosticLog("updatePetCount start", { source: "add-button" });
-    await updatePetCount();
-    diagnosticLog("updatePetCount done", { source: "add-button" });
+    diagnosticLog("updatePetCount scheduled", { source: "add-button" });
+    void updatePetCount();
   } catch (error) {
     console.error("添加桌宠失败：", error);
     diagnosticLog("spawn_pets invoke failed", {
@@ -915,9 +961,16 @@ addPetsButton?.addEventListener("click", async () => {
     });
     showToast(formatError(error));
   } finally {
+    addInProgress = false;
     if (addPetsButton) {
       addPetsButton.disabled = false;
+      addPetsButton.textContent = originalLabel;
+      addPetsButton.removeAttribute("aria-busy");
     }
+    diagnosticLog("add operation finished", {
+      elapsedMs: Math.round(performance.now() - operationStarted),
+      success,
+    });
   }
 });
 
@@ -954,20 +1007,23 @@ petImageInput?.addEventListener("change", async () => {
       imageIndex: 0,
       imageDataLength: dataUrl.length,
     });
-    const labels = await invoke<string[]>("spawn_pets", {
-      count: 1,
-      imageIndex: 0,
-      imageData: dataUrl,
-    });
+    const labels = await withTimeout(
+        invoke<string[]>("spawn_pets", {
+          count: 1,
+          imageIndex: 0,
+          imageData: dataUrl,
+        }),
+        30000,
+        "导入本地图片超时（30 秒），请重试或重启应用"
+    );
     diagnosticLog("spawn_pets invoke done", {
       source: "import-image",
       labels,
     });
     showToast(`已添加 ${labels.length} 个本地图片宠物`);
     setPanelOpen(false);
-    diagnosticLog("updatePetCount start", { source: "import-image" });
-    await updatePetCount();
-    diagnosticLog("updatePetCount done", { source: "import-image" });
+    diagnosticLog("updatePetCount scheduled", { source: "import-image" });
+    void updatePetCount();
   } catch (error) {
     console.error("导入本地图片失败：", error);
     diagnosticLog("spawn_pets invoke failed", {
@@ -1030,6 +1086,13 @@ reduceMotionMedia.addEventListener("change", () => {
 });
 
 syncAnimationState();
+
+diagnosticLog("window initialized", {
+  innerWidth: window.innerWidth,
+  innerHeight: window.innerHeight,
+  initialExpression: currentExpression,
+  hasCustomImage: hasInitialCustomImage,
+});
 
 window.addEventListener("resize", () => {
   if (!addPanel?.classList.contains("open")) return;

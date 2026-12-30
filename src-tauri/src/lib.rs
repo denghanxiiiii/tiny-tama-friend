@@ -138,43 +138,17 @@ fn greet(name: &str) -> String {
     format!("Hello, {}! You've been greeted from Rust!", name)
 }
 
-#[tauri::command]
-fn spawn_pets(
-    app: AppHandle,
-    window: WebviewWindow,
+fn create_pet_windows(
+    app: &AppHandle,
+    caller_window: &WebviewWindow,
+    caller_label: &str,
     count: usize,
     image_index: usize,
     image_data: Option<String>,
+    started: Instant,
 ) -> Result<Vec<String>, String> {
-    let caller_label = window.label().to_string();
-    let started = Instant::now();
-
-    diag_log!(
-        &app,
-        &caller_label,
-        "spawn_pets start count={} image_index={} has_image_data={} image_data_len={}",
-        count,
-        image_index,
-        image_data.is_some(),
-        image_data.as_ref().map(|value| value.len()).unwrap_or(0)
-    );
-
-    if count == 0 {
-        diag_log!(&app, &caller_label, "spawn_pets invalid count=0");
-        return Err("添加数量必须大于 0".into());
-    }
-    if count > MAX_PETS_PER_ADD {
-        diag_log!(
-            &app,
-            &caller_label,
-            "spawn_pets invalid count={}",
-            count
-        );
-        return Err(format!("单次最多添加 {} 个宠物", MAX_PETS_PER_ADD));
-    }
-
-    let scale_factor = window.scale_factor().unwrap_or(1.0);
-    let base_position = window
+    let scale_factor = caller_window.scale_factor().unwrap_or(1.0);
+    let base_position = caller_window
         .outer_position()
         .ok()
         .map(|position| {
@@ -184,7 +158,7 @@ fn spawn_pets(
             )
         });
 
-    let work_area = window.current_monitor().ok().flatten().map(|monitor| {
+    let work_area = caller_window.current_monitor().ok().flatten().map(|monitor| {
         let area = monitor.work_area();
         let scale = monitor.scale_factor();
         (
@@ -196,8 +170,8 @@ fn spawn_pets(
     });
 
     diag_log!(
-        &app,
-        &caller_label,
+        app,
+        caller_label,
         "spawn_pets geometry scale={} base_position={:?} work_area={:?}",
         scale_factor,
         base_position,
@@ -209,8 +183,8 @@ fn spawn_pets(
     for index in 0..count {
         let label = next_pet_label();
         diag_log!(
-            &app,
-            &caller_label,
+            app,
+            caller_label,
             "spawn_pets building label={} index={}",
             label,
             index
@@ -247,7 +221,7 @@ fn spawn_pets(
         }
 
         let created = match build_pet_window(
-            &app,
+            app,
             &label,
             image_index,
             position,
@@ -261,8 +235,8 @@ fn spawn_pets(
                     }
                 }
                 diag_log!(
-                    &app,
-                    &caller_label,
+                    app,
+                    caller_label,
                     "spawn_pets build failed label={} error={}",
                     label,
                     error
@@ -272,8 +246,8 @@ fn spawn_pets(
         };
 
         diag_log!(
-            &app,
-            &caller_label,
+            app,
+            caller_label,
             "spawn_pets built label={} elapsed_ms={}",
             label,
             started.elapsed().as_millis()
@@ -282,8 +256,8 @@ fn spawn_pets(
     }
 
     diag_log!(
-        &app,
-        &caller_label,
+        app,
+        caller_label,
         "spawn_pets done labels={:?} elapsed_ms={}",
         labels,
         started.elapsed().as_millis()
@@ -293,18 +267,109 @@ fn spawn_pets(
 }
 
 #[tauri::command]
+async fn spawn_pets(
+    app: AppHandle,
+    window: WebviewWindow,
+    count: usize,
+    image_index: usize,
+    image_data: Option<String>,
+) -> Result<Vec<String>, String> {
+    let caller_label = window.label().to_string();
+    let started = Instant::now();
+    let worker_thread = std::thread::current();
+
+    diag_log!(
+        &app,
+        &caller_label,
+        "spawn_pets start thread={:?} count={} image_index={} has_image_data={} image_data_len={}",
+        worker_thread.name().unwrap_or("unnamed"),
+        count,
+        image_index,
+        image_data.is_some(),
+        image_data.as_ref().map(|value| value.len()).unwrap_or(0)
+    );
+
+    if count == 0 {
+        diag_log!(&app, &caller_label, "spawn_pets invalid count=0");
+        return Err("添加数量必须大于 0".into());
+    }
+    if count > MAX_PETS_PER_ADD {
+        diag_log!(
+            &app,
+            &caller_label,
+            "spawn_pets invalid count={}",
+            count
+        );
+        return Err(format!("单次最多添加 {} 个宠物", MAX_PETS_PER_ADD));
+    }
+
+    let (tx, mut rx) = tauri::async_runtime::channel(1);
+    let app_for_main = app.clone();
+    let window_for_main = window.clone();
+    let label_for_main = caller_label.clone();
+
+    app.run_on_main_thread(move || {
+        let main_thread = std::thread::current();
+        diag_log!(
+            &app_for_main,
+            &label_for_main,
+            "spawn_pets main dispatch start thread={:?}",
+            main_thread.name().unwrap_or("unnamed")
+        );
+
+        let result = create_pet_windows(
+            &app_for_main,
+            &window_for_main,
+            &label_for_main,
+            count,
+            image_index,
+            image_data,
+            started,
+        );
+
+        diag_log!(
+            &app_for_main,
+            &label_for_main,
+            "spawn_pets main dispatch done elapsed_ms={}",
+            started.elapsed().as_millis()
+        );
+
+        let _ = tx.try_send(result);
+    })
+    .map_err(|error| format!("调度主线程创建窗口失败：{error}"))?;
+
+    match rx.recv().await {
+        Some(result) => result,
+        None => {
+            diag_log!(
+                &app,
+                &caller_label,
+                "spawn_pets channel closed"
+            );
+            Err("创建桌宠窗口任务被取消".into())
+        }
+    }
+}
+
+#[tauri::command]
 fn close_pet(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    let label = window.label().to_string();
+
     if pet_window_count(&app) <= 1 {
+        diag_log!(&app, &label, "close_pet blocked: last pet");
         return Err("至少保留一个桌宠".into());
     }
 
-    let label = window.label().to_string();
+    diag_log!(&app, &label, "close_pet start");
     let result = window.close().map_err(|error| format!("关闭桌宠失败：{error}"));
 
     if result.is_ok() {
         if let Ok(mut images) = custom_pet_images().lock() {
             images.remove(&label);
         }
+        diag_log!(&app, &label, "close_pet cleaned up");
+    } else if let Err(error) = &result {
+        diag_log!(&app, &label, "close_pet failed error={}", error);
     }
 
     result
