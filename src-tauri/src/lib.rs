@@ -60,6 +60,11 @@ fn build_pet_window(
     // Pass the initial material to the webview before the page starts loading.
     .initialization_script(initialization_script);
 
+    #[cfg(target_os = "windows")]
+    {
+        builder = builder.shadow(false);
+    }
+
     if let Some((x, y)) = position {
         builder = builder.position(x, y);
     } else {
@@ -240,6 +245,10 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.set_shadow(true);
+            }
             spawn_initial_pets(app.handle());
             Ok(())
         })
