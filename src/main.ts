@@ -43,6 +43,13 @@ const petExpressions = [
   "/pet/pet14.png",
 ];
 
+// 只有这些睁眼素材存在对应的闭眼素材；自定义导入图片不会被匹配。
+const petBlinkExpressions: Record<string, string> = {
+  "/pet/pet1.png": "/pet/blink/pet1.png",
+  "/pet/pet11.png": "/pet/blink/pet11.png",
+  "/pet/pet12.png": "/pet/blink/pet12.png",
+};
+
 const hasInitialCustomImage = window.__PET_HAS_CUSTOM_IMAGE__ === true;
 const initialExpression = Number(window.__PET_INITIAL_INDEX__ ?? 0);
 let currentExpression =
@@ -60,6 +67,8 @@ let clickTimer: number | undefined;
 let pointerStart: { pointerId: number; x: number; y: number } | null = null;
 let suppressClick = false;
 let randomBehaviorTimer: number | undefined;
+let blinkTimer: number | undefined;
+let isBlinking = false;
 let menuWindowState: {
   x: number;
   y: number;
@@ -122,17 +131,59 @@ function clearRandomBehavior() {
   randomBehaviorTimer = undefined;
 }
 
+function clearBlink(restore = false) {
+  if (blinkTimer !== undefined) {
+    window.clearTimeout(blinkTimer);
+    blinkTimer = undefined;
+  }
+
+  const wasBlinking = isBlinking;
+  isBlinking = false;
+
+  if (restore && wasBlinking && petImage) {
+    petImage.src = petExpressions[currentExpression];
+  }
+}
+
+function triggerBlink() {
+  if (!petImage || isBlinking || !animationAllowed()) return;
+  if (pet?.classList.contains("happy")) return;
+
+  const openSource = petExpressions[currentExpression];
+  const closedSource = petBlinkExpressions[openSource];
+  if (!closedSource) return;
+
+  isBlinking = true;
+  petImage.src = closedSource;
+
+  blinkTimer = window.setTimeout(() => {
+    blinkTimer = undefined;
+    isBlinking = false;
+    if (petImage) {
+      petImage.src = petExpressions[currentExpression];
+    }
+  }, 140);
+}
+
 function triggerRandomBehavior() {
   if (!petImage || !animationAllowed()) return;
 
-  const action = Math.random() < 0.5 ? "blink" : "sway";
+  const currentSource = petExpressions[currentExpression];
+  const canBlink = Boolean(petBlinkExpressions[currentSource]);
+  const action = canBlink && Math.random() < 0.5 ? "blink" : "sway";
+
+  if (action === "blink") {
+    triggerBlink();
+    return;
+  }
+
   petImage.classList.remove("blink", "sway");
   void petImage.offsetWidth;
-  petImage.classList.add(action);
+  petImage.classList.add("sway");
 
   window.setTimeout(() => {
-    petImage?.classList.remove(action);
-  }, action === "blink" ? 220 : 1500);
+    petImage?.classList.remove("sway");
+  }, 1500);
 }
 
 function scheduleRandomBehavior() {
@@ -156,6 +207,7 @@ function syncAnimationState() {
 
   if (paused) {
     clearRandomBehavior();
+    clearBlink(true);
   } else {
     scheduleRandomBehavior();
   }
@@ -490,6 +542,8 @@ function setExpression(index: number, animate = true) {
   currentExpression =
       ((index % petExpressions.length) + petExpressions.length) %
       petExpressions.length;
+
+  clearBlink();
 
   if (petImage) {
     petImage.src = petExpressions[currentExpression];
