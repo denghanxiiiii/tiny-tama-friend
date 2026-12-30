@@ -2,6 +2,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
 
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
@@ -89,10 +90,30 @@ fn spawn_pets(
     image_index: usize,
     image_data: Option<String>,
 ) -> Result<Vec<String>, String> {
+    let caller_label = window.label().to_string();
+    let started = Instant::now();
+
+    eprintln!(
+        "[TinyTama][Rust][{}] spawn_pets start count={} image_index={} has_image_data={} image_data_len={}",
+        caller_label,
+        count,
+        image_index,
+        image_data.is_some(),
+        image_data.as_ref().map(|value| value.len()).unwrap_or(0)
+    );
+
     if count == 0 {
+        eprintln!(
+            "[TinyTama][Rust][{}] spawn_pets invalid count=0",
+            caller_label
+        );
         return Err("添加数量必须大于 0".into());
     }
     if count > MAX_PETS_PER_ADD {
+        eprintln!(
+            "[TinyTama][Rust][{}] spawn_pets invalid count={}",
+            caller_label, count
+        );
         return Err(format!("单次最多添加 {} 个宠物", MAX_PETS_PER_ADD));
     }
 
@@ -118,10 +139,19 @@ fn spawn_pets(
         )
     });
 
+    eprintln!(
+        "[TinyTama][Rust][{}] spawn_pets geometry scale={} base_position={:?} work_area={:?}",
+        caller_label, scale_factor, base_position, work_area
+    );
+
     let mut labels = Vec::with_capacity(count);
 
     for index in 0..count {
         let label = next_pet_label();
+        eprintln!(
+            "[TinyTama][Rust][{}] spawn_pets building label={} index={}",
+            caller_label, label, index
+        );
 
         let position = base_position.map(|(base_x, base_y)| {
             let mut x = base_x + 32.0 * (index as f64 + 1.0);
@@ -167,12 +197,29 @@ fn spawn_pets(
                         images.remove(&label);
                     }
                 }
+                eprintln!(
+                    "[TinyTama][Rust][{}] spawn_pets build failed label={} error={}",
+                    caller_label, label, error
+                );
                 return Err(format!("创建桌宠窗口失败：{error}"));
             }
         };
 
+        eprintln!(
+            "[TinyTama][Rust][{}] spawn_pets built label={} elapsed_ms={}",
+            caller_label,
+            label,
+            started.elapsed().as_millis()
+        );
         labels.push(created.label().to_string());
     }
+
+    eprintln!(
+        "[TinyTama][Rust][{}] spawn_pets done labels={:?} elapsed_ms={}",
+        caller_label,
+        labels,
+        started.elapsed().as_millis()
+    );
 
     Ok(labels)
 }

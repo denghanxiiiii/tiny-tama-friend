@@ -73,6 +73,13 @@ function formatError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function diagnosticLog(event: string, details: Record<string, unknown> = {}) {
+  console.log(`[TinyTama][${appWindow.label}] ${event}`, {
+    time: new Date().toISOString(),
+    ...details,
+  });
+}
+
 function showToast(message: string) {
   if (!toast) return;
 
@@ -148,42 +155,73 @@ function syncAnimationState() {
 }
 
 async function getWindowGeometry() {
+  diagnosticLog("getWindowGeometry start");
   const [size, position, scaleFactor] = await Promise.all([
     appWindow.innerSize(),
     appWindow.outerPosition(),
     appWindow.scaleFactor(),
   ]);
 
-  return {
+  const geometry = {
     width: size.width / scaleFactor,
     height: size.height / scaleFactor,
     x: position.x / scaleFactor,
     y: position.y / scaleFactor,
   };
+  diagnosticLog("getWindowGeometry done", geometry);
+  return geometry;
 }
 
 async function getLogicalWorkArea() {
+  diagnosticLog("getLogicalWorkArea start");
   const monitor = await currentMonitor();
-  if (!monitor) return null;
+  if (!monitor) {
+    diagnosticLog("getLogicalWorkArea done", { monitor: null });
+    return null;
+  }
 
   const scale = monitor.scaleFactor;
-  return {
+  const area = {
     x: monitor.workArea.position.x / scale,
     y: monitor.workArea.position.y / scale,
     width: monitor.workArea.size.width / scale,
     height: monitor.workArea.size.height / scale,
   };
+  diagnosticLog("getLogicalWorkArea done", area);
+  return area;
 }
 
 function waitForViewportSize(width: number, height: number, timeout = 220) {
   return new Promise<void>((resolve) => {
     const started = performance.now();
+    let attempts = 0;
+
+    diagnosticLog("waitForViewportSize start", {
+      targetWidth: width,
+      targetHeight: height,
+      timeout,
+      innerWidth: window.innerWidth,
+      innerHeight: window.innerHeight,
+    });
+
     const check = () => {
+      attempts += 1;
       const matches =
           Math.abs(window.innerWidth - width) < 2 &&
           Math.abs(window.innerHeight - height) < 2;
+      const elapsed = performance.now() - started;
 
-      if (matches || performance.now() - started > timeout) {
+      if (matches || elapsed > timeout) {
+        diagnosticLog("waitForViewportSize done", {
+          targetWidth: width,
+          targetHeight: height,
+          innerWidth: window.innerWidth,
+          innerHeight: window.innerHeight,
+          matched: matches,
+          timedOut: !matches && elapsed > timeout,
+          elapsedMs: Math.round(elapsed),
+          attempts,
+        });
         resolve();
         return;
       }
@@ -196,7 +234,11 @@ function waitForViewportSize(width: number, height: number, timeout = 220) {
 }
 
 async function expandMenuWindow(pointerX: number, pointerY: number) {
-  if (!addPanel) return { pointerX, pointerY };
+  diagnosticLog("expandMenuWindow start", { pointerX, pointerY });
+  if (!addPanel) {
+    diagnosticLog("expandMenuWindow done", { skipped: true, reason: "no panel" });
+    return { pointerX, pointerY };
+  }
 
   const geometry = await getWindowGeometry();
   const workArea = await getLogicalWorkArea();
@@ -221,10 +263,20 @@ async function expandMenuWindow(pointerX: number, pointerY: number) {
       maxHeight
   );
 
+  diagnosticLog("expandMenuWindow target", {
+    geometry,
+    workArea,
+    panelWidth,
+    naturalHeight,
+    targetWidth,
+    targetHeight,
+  });
+
   if (
       targetWidth <= geometry.width + 0.5 &&
       targetHeight <= geometry.height + 0.5
   ) {
+    diagnosticLog("expandMenuWindow done", { expanded: false });
     return { pointerX, pointerY };
   }
 
@@ -247,39 +299,80 @@ async function expandMenuWindow(pointerX: number, pointerY: number) {
   menuWindowState = geometry;
 
   try {
+    diagnosticLog("expandMenuWindow setSize start", {
+      width: targetWidth,
+      height: targetHeight,
+    });
     await appWindow.setSize(new LogicalSize(targetWidth, targetHeight));
+    diagnosticLog("expandMenuWindow setSize done");
+
+    diagnosticLog("expandMenuWindow setPosition start", {
+      x: targetX,
+      y: targetY,
+    });
     await appWindow.setPosition(new LogicalPosition(targetX, targetY));
+    diagnosticLog("expandMenuWindow setPosition done");
   } catch (error) {
     menuWindowState = null;
+    diagnosticLog("expandMenuWindow failed", {
+      error: formatError(error),
+    });
     throw error;
   }
 
+  diagnosticLog("expandMenuWindow waitForViewportSize start");
   await waitForViewportSize(targetWidth, targetHeight);
+  diagnosticLog("expandMenuWindow waitForViewportSize done");
 
-  return {
+  const result = {
     pointerX: geometry.x + pointerX - targetX,
     pointerY: geometry.y + pointerY - targetY,
   };
+  diagnosticLog("expandMenuWindow done", { expanded: true, ...result });
+  return result;
 }
 
 function restoreMenuWindow() {
-  if (menuWindowRestore) return menuWindowRestore;
+  if (menuWindowRestore) {
+    diagnosticLog("restoreMenuWindow already running", { pending: true });
+    return menuWindowRestore;
+  }
 
   const state = menuWindowState;
   menuWindowState = null;
+  diagnosticLog("restoreMenuWindow start", {
+    state,
+    hasState: state !== null,
+  });
 
   if (!state) {
+    diagnosticLog("restoreMenuWindow done", { skipped: true });
     return Promise.resolve();
   }
 
   menuWindowRestore = (async () => {
     try {
+      diagnosticLog("restoreMenuWindow setSize start", {
+        width: state.width,
+        height: state.height,
+      });
       await appWindow.setSize(new LogicalSize(state.width, state.height));
+      diagnosticLog("restoreMenuWindow setSize done");
+
+      diagnosticLog("restoreMenuWindow setPosition start", {
+        x: state.x,
+        y: state.y,
+      });
       await appWindow.setPosition(new LogicalPosition(state.x, state.y));
+      diagnosticLog("restoreMenuWindow setPosition done");
     } catch (error) {
       console.error("恢复宠物窗口尺寸失败：", error);
+      diagnosticLog("restoreMenuWindow failed", {
+        error: formatError(error),
+      });
     } finally {
       menuWindowRestore = null;
+      diagnosticLog("restoreMenuWindow done", { cleared: true });
     }
   })();
 
@@ -287,6 +380,13 @@ function restoreMenuWindow() {
 }
 
 async function openMenuAt(pointerX: number, pointerY: number) {
+  diagnosticLog("openMenuAt start", {
+    pointerX,
+    pointerY,
+    restorePending: menuWindowRestore !== null,
+    windowState: menuWindowState,
+  });
+
   lastPointerX = pointerX;
   lastPointerY = pointerY;
 
@@ -295,25 +395,49 @@ async function openMenuAt(pointerX: number, pointerY: number) {
   void updatePetCount();
 
   if (menuWindowRestore) {
+    diagnosticLog("openMenuAt await restore start");
     await menuWindowRestore;
+    diagnosticLog("openMenuAt await restore done");
+  } else {
+    diagnosticLog("openMenuAt no restore pending");
   }
 
   if (!menuWindowState) {
+    diagnosticLog("openMenuAt expand start");
     try {
       const adjusted = await expandMenuWindow(pointerX, pointerY);
       lastPointerX = adjusted.pointerX;
       lastPointerY = adjusted.pointerY;
+      diagnosticLog("openMenuAt expand done", adjusted);
     } catch (error) {
       console.error("展开菜单窗口失败：", error);
+      diagnosticLog("openMenuAt expand failed", {
+        error: formatError(error),
+      });
     }
+  } else {
+    diagnosticLog("openMenuAt skip expand", {
+      windowState: menuWindowState,
+    });
   }
 
+  diagnosticLog("openMenuAt panel open start");
   positionPanel(lastPointerX, lastPointerY);
   setPanelOpen(true);
+  diagnosticLog("openMenuAt panel open done");
 
-  void appWindow.setFocus().catch((error) => {
-    console.error("窗口聚焦失败：", error);
-  });
+  diagnosticLog("openMenuAt setFocus start");
+  void appWindow
+      .setFocus()
+      .then(() => diagnosticLog("openMenuAt setFocus done"))
+      .catch((error) => {
+        console.error("窗口聚焦失败：", error);
+        diagnosticLog("openMenuAt setFocus failed", {
+          error: formatError(error),
+        });
+      });
+
+  diagnosticLog("openMenuAt done");
 }
 
 function readImageFile(file: File): Promise<string> {
@@ -489,6 +613,7 @@ function positionPanel(pointerX: number, pointerY: number) {
 }
 
 function setPanelOpen(open: boolean) {
+  diagnosticLog("setPanelOpen", { open });
   addPanel?.classList.toggle("open", open);
   addPanel?.setAttribute("aria-hidden", String(!open));
 
@@ -628,6 +753,13 @@ if (pet && petImage) {
   pet.addEventListener("dblclick", (event) => {
     event.preventDefault();
     cancelPendingClick();
+    diagnosticLog("pet dblclick", {
+      clientX: event.clientX,
+      clientY: event.clientY,
+      detail: event.detail,
+      restorePending: menuWindowRestore !== null,
+      windowState: menuWindowState,
+    });
     void openMenuAt(event.clientX, event.clientY);
   });
 
@@ -671,6 +803,7 @@ closeMenuButton?.addEventListener("click", () => {
 });
 
 addPetsButton?.addEventListener("click", async () => {
+  diagnosticLog("add button click");
   const rawCount = Number(petCountInput?.value ?? "1");
   const count = Number.isFinite(rawCount) ? Math.floor(rawCount) : 1;
 
@@ -691,15 +824,32 @@ addPetsButton?.addEventListener("click", async () => {
   try {
     const selectedImage = petExpressions[selectedImageIndex];
     const isCustomImage = selectedImage?.startsWith("data:") === true;
+    diagnosticLog("spawn_pets invoke start", {
+      source: "add-button",
+      count,
+      imageIndex: isCustomImage ? 0 : selectedImageIndex,
+      imageDataLength: isCustomImage ? selectedImage?.length ?? 0 : 0,
+    });
     const labels = await invoke<string[]>("spawn_pets", {
       count,
       imageIndex: isCustomImage ? 0 : selectedImageIndex,
       imageData: isCustomImage ? selectedImage : null,
     });
+    diagnosticLog("spawn_pets invoke done", {
+      source: "add-button",
+      labels,
+    });
     showToast(`已添加 ${labels.length} 个桌宠`);
     setPanelOpen(false);
+    diagnosticLog("updatePetCount start", { source: "add-button" });
     await updatePetCount();
+    diagnosticLog("updatePetCount done", { source: "add-button" });
   } catch (error) {
+    console.error("添加桌宠失败：", error);
+    diagnosticLog("spawn_pets invoke failed", {
+      source: "add-button",
+      error: formatError(error),
+    });
     showToast(formatError(error));
   } finally {
     if (addPetsButton) {
@@ -724,17 +874,43 @@ petImageInput?.addEventListener("change", async () => {
     return;
   }
 
+  diagnosticLog("import image change", {
+    fileName: file.name,
+    fileType: file.type,
+    fileSize: file.size,
+  });
+
   try {
     const dataUrl = await resizeImageDataUrl(await readImageFile(file), 512);
+    diagnosticLog("import image data ready", {
+      dataUrlLength: dataUrl.length,
+    });
+    diagnosticLog("spawn_pets invoke start", {
+      source: "import-image",
+      count: 1,
+      imageIndex: 0,
+      imageDataLength: dataUrl.length,
+    });
     const labels = await invoke<string[]>("spawn_pets", {
       count: 1,
       imageIndex: 0,
       imageData: dataUrl,
     });
+    diagnosticLog("spawn_pets invoke done", {
+      source: "import-image",
+      labels,
+    });
     showToast(`已添加 ${labels.length} 个本地图片宠物`);
     setPanelOpen(false);
+    diagnosticLog("updatePetCount start", { source: "import-image" });
     await updatePetCount();
+    diagnosticLog("updatePetCount done", { source: "import-image" });
   } catch (error) {
+    console.error("导入本地图片失败：", error);
+    diagnosticLog("spawn_pets invoke failed", {
+      source: "import-image",
+      error: formatError(error),
+    });
     showToast(formatError(error));
   }
 });
