@@ -15,7 +15,6 @@ body {
   object-fit: contain;
   animation: none;
   transition: transform 0.25s ease, opacity 0.2s ease;
-  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.14));
   -webkit-user-drag: none;
   user-select: none;
 }
