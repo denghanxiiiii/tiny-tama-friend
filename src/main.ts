@@ -7,7 +7,7 @@ import { LogicalPosition, LogicalSize } from "@tauri-apps/api/dpi";
 declare global {
   interface Window {
     __PET_INITIAL_INDEX__?: number;
-    __PET_INITIAL_CUSTOM_IMAGE__?: string;
+    __PET_HAS_CUSTOM_IMAGE__?: boolean;
   }
 }
 
@@ -43,14 +43,8 @@ const petExpressions = [
   "/pet/pet14.png",
 ];
 
-const initialCustomImage = window.__PET_INITIAL_CUSTOM_IMAGE__;
-if (initialCustomImage) {
-  petExpressions.push(initialCustomImage);
-}
-
-const initialExpression = initialCustomImage
-    ? petExpressions.length - 1
-    : Number(window.__PET_INITIAL_INDEX__ ?? 0);
+const hasInitialCustomImage = window.__PET_HAS_CUSTOM_IMAGE__ === true;
+const initialExpression = Number(window.__PET_INITIAL_INDEX__ ?? 0);
 let currentExpression =
     Number.isInteger(initialExpression) &&
     initialExpression >= 0 &&
@@ -403,6 +397,8 @@ function updateThumbnailSelection() {
 function buildThumbnails() {
   if (!petThumbnails) return;
 
+  petThumbnails.replaceChildren();
+
   petExpressions.forEach((src, index) => {
     const button = document.createElement("button");
     button.type = "button";
@@ -521,9 +517,36 @@ async function updatePetCount() {
   }
 }
 
+async function loadInitialCustomImage() {
+  try {
+    const customImage = await invoke<string | null>("get_pet_image_data");
+    if (customImage) {
+      petExpressions.push(customImage);
+      currentExpression = petExpressions.length - 1;
+      selectedImageIndex = (currentExpression + 1) % petExpressions.length;
+      buildThumbnails();
+      setExpression(currentExpression, false);
+    }
+  } catch (error) {
+    console.error("读取本地宠物图片失败：", error);
+  } finally {
+    if (petImage) {
+      petImage.style.visibility = "";
+    }
+  }
+}
+
+if (hasInitialCustomImage && petImage) {
+  petImage.style.visibility = "hidden";
+}
+
 setExpression(currentExpression, false);
 buildThumbnails();
 void updatePetCount();
+
+if (hasInitialCustomImage) {
+  void loadInitialCustomImage();
+}
 
 if (pet && petImage) {
   // 左键按住并移动后拖动窗口；未移动则交给单击/双击处理。

@@ -1,5 +1,7 @@
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
@@ -10,6 +12,11 @@ const PET_IMAGE_COUNT: usize = 14;
 const INITIAL_PETS_ENV: &str = "TINYTAMA_FRIEND_PETS";
 
 static NEXT_PET_ID: AtomicUsize = AtomicUsize::new(2);
+static CUSTOM_PET_IMAGES: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+
+fn custom_pet_images() -> &'static Mutex<HashMap<String, String>> {
+    CUSTOM_PET_IMAGES.get_or_init(|| Mutex::new(HashMap::new()))
+}
 
 fn is_pet_window(label: &str) -> bool {
     label == "main" || label.starts_with("pet-")
@@ -31,17 +38,12 @@ fn build_pet_window(
     label: &str,
     image_index: usize,
     position: Option<(f64, f64)>,
-    custom_image: Option<&str>,
+    has_custom_image: bool,
 ) -> tauri::Result<WebviewWindow> {
     let mut initialization_script =
         format!("window.__PET_INITIAL_INDEX__ = {};", image_index);
-    if let Some(image_data) = custom_image {
-        let image_json = serde_json::to_string(image_data)
-            .unwrap_or_else(|_| "\"\"".to_string());
-        initialization_script.push_str(&format!(
-            "window.__PET_INITIAL_CUSTOM_IMAGE__ = {};",
-            image_json
-        ));
+    if has_custom_image {
+        initialization_script.push_str("window.__PET_HAS_CUSTOM_IMAGE__ = true;");
     }
 
     let mut builder = WebviewWindowBuilder::new(
@@ -145,14 +147,29 @@ fn spawn_pets(
             (x, y)
         });
 
-        let created = build_pet_window(
+        if let Some(data) = image_data.as_ref() {
+            if let Ok(mut images) = custom_pet_images().lock() {
+                images.insert(label.clone(), data.clone());
+            }
+        }
+
+        let created = match build_pet_window(
             &app,
             &label,
             image_index,
             position,
-            image_data.as_deref(),
-        )
-        .map_err(|error| format!("创建桌宠窗口失败：{error}"))?;
+            image_data.is_some(),
+        ) {
+            Ok(window) => window,
+            Err(error) => {
+                if image_data.is_some() {
+                    if let Ok(mut images) = custom_pet_images().lock() {
+                        images.remove(&label);
+                    }
+                }
+                return Err(format!("创建桌宠窗口失败：{error}"));
+            }
+        };
 
         labels.push(created.label().to_string());
     }
@@ -166,7 +183,24 @@ fn close_pet(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
         return Err("至少保留一个桌宠".into());
     }
 
-    window.close().map_err(|error| format!("关闭桌宠失败：{error}"))
+    let label = window.label().to_string();
+    let result = window.close().map_err(|error| format!("关闭桌宠失败：{error}"));
+
+    if result.is_ok() {
+        if let Ok(mut images) = custom_pet_images().lock() {
+            images.remove(&label);
+        }
+    }
+
+    result
+}
+
+#[tauri::command]
+fn get_pet_image_data(window: WebviewWindow) -> Option<String> {
+    custom_pet_images()
+        .lock()
+        .ok()
+        .and_then(|images| images.get(window.label()).cloned())
 }
 
 #[tauri::command]
@@ -233,7 +267,7 @@ fn spawn_initial_pets(app: &AppHandle) {
         let image_index = index % PET_IMAGE_COUNT;
 
         if let Err(error) =
-            build_pet_window(app, &label, image_index, Some((x, y)), None)
+            build_pet_window(app, &label, image_index, Some((x, y)), false)
         {
             eprintln!("创建初始桌宠失败：{error}");
         }
@@ -255,6 +289,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             greet,
             spawn_pets,
+            get_pet_image_data,
             close_pet,
             pet_count
         ])
