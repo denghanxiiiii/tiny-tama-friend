@@ -18,24 +18,28 @@
   <section id="add-panel" class="add-panel" aria-label="桌宠设置" aria-hidden="true">
     <button id="close-add-panel" class="panel-close" type="button" title="关闭面板" aria-label="关闭面板">×</button>
 
-    <div class="add-panel-title">
-      <span>宠物菜单</span>
-      <span id="pet-count-label" class="pet-count-label" title="当前桌宠数量">1 只</span>
+    <div class="menu-scroll">
+      <div class="add-panel-title">
+        <span>宠物菜单</span>
+        <span id="pet-count-label" class="pet-count-label" title="当前桌宠数量">1 只</span>
+      </div>
+
+      <div class="add-panel-row">
+        <label for="pet-count">数量</label>
+        <input id="pet-count" type="number" min="1" max="100" step="1" value="1" inputmode="numeric" />
+        <button id="add-pets" class="add-confirm" type="button">添加</button>
+      </div>
+
+      <button id="import-pet-image" class="import-pet-button" type="button">添加宠物（导入本地图片）</button>
+      <input id="pet-image-input" type="file" accept="image/*" hidden />
+
+      <div class="add-panel-label">切换宠物（选择已有图片）</div>
+      <div id="pet-thumbnails" class="pet-thumbnails"></div>
+
+      <button id="close-pet" class="close-pet-button" type="button">关闭此桌宠</button>
     </div>
 
-    <div class="add-panel-row">
-      <label for="pet-count">数量</label>
-      <input id="pet-count" type="number" min="1" max="100" step="1" value="1" inputmode="numeric" />
-      <button id="add-pets" class="add-confirm" type="button">添加</button>
-    </div>
-
-    <button id="import-pet-image" class="import-pet-button" type="button">添加宠物（导入本地图片）</button>
-    <input id="pet-image-input" type="file" accept="image/*" hidden />
-
-    <div class="add-panel-label">切换宠物（选择已有图片）</div>
-    <div id="pet-thumbnails" class="pet-thumbnails"></div>
-
-    <button id="close-pet" class="close-pet-button" type="button">关闭此桌宠</button>
+    <button id="close-menu" class="close-menu-button" type="button">关闭此菜单</button>
   </section>
 
   <div id="toast" class="toast" role="status"></div>

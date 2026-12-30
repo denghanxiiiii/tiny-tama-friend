@@ -1,8 +1,8 @@
 
 import "./styles.css";
 import { invoke } from "@tauri-apps/api/core";
-import { getCurrentWindow } from "@tauri-apps/api/window";
-import { LogicalSize } from "@tauri-apps/api/dpi";
+import { currentMonitor, getCurrentWindow } from "@tauri-apps/api/window";
+import { LogicalPosition, LogicalSize } from "@tauri-apps/api/dpi";
 
 declare global {
   interface Window {
@@ -22,6 +22,7 @@ const addPetsButton = document.querySelector<HTMLButtonElement>("#add-pets");
 const importPetButton = document.querySelector<HTMLButtonElement>("#import-pet-image");
 const petImageInput = document.querySelector<HTMLInputElement>("#pet-image-input");
 const closeAddPanelButton = document.querySelector<HTMLButtonElement>("#close-add-panel");
+const closeMenuButton = document.querySelector<HTMLButtonElement>("#close-menu");
 const closePetButton = document.querySelector<HTMLButtonElement>("#close-pet");
 const toast = document.querySelector<HTMLDivElement>("#toast");
 
@@ -64,6 +65,15 @@ let lastPointerY = window.innerHeight / 2;
 let clickTimer: number | undefined;
 let pointerStart: { pointerId: number; x: number; y: number } | null = null;
 let suppressClick = false;
+let randomBehaviorTimer: number | undefined;
+let menuWindowState: {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+} | null = null;
+let menuWindowRestore: Promise<void> | null = null;
+const reduceMotionMedia = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 function formatError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -90,14 +100,221 @@ function cancelPendingClick() {
   clickTimer = undefined;
 }
 
-function openMenuAt(pointerX: number, pointerY: number) {
+function animationAllowed() {
+  return (
+      !reduceMotionMedia.matches &&
+      !document.hidden &&
+      document.hasFocus()
+  );
+}
+
+function clearRandomBehavior() {
+  if (randomBehaviorTimer === undefined) return;
+  window.clearTimeout(randomBehaviorTimer);
+  randomBehaviorTimer = undefined;
+}
+
+function triggerRandomBehavior() {
+  if (!petImage || !animationAllowed()) return;
+
+  const action = Math.random() < 0.5 ? "blink" : "sway";
+  petImage.classList.remove("blink", "sway");
+  void petImage.offsetWidth;
+  petImage.classList.add(action);
+
+  window.setTimeout(() => {
+    petImage?.classList.remove(action);
+  }, action === "blink" ? 220 : 1500);
+}
+
+function scheduleRandomBehavior() {
+  clearRandomBehavior();
+  if (!animationAllowed()) return;
+
+  // 4.5 到 9.5 秒随机一次，避免机械重复。
+  const delay = 4500 + Math.random() * 5000;
+  randomBehaviorTimer = window.setTimeout(() => {
+    randomBehaviorTimer = undefined;
+    triggerRandomBehavior();
+    scheduleRandomBehavior();
+  }, delay);
+}
+
+function syncAnimationState() {
+  const paused =
+      reduceMotionMedia.matches || document.hidden || !document.hasFocus();
+
+  document.body.classList.toggle("animations-paused", paused);
+
+  if (paused) {
+    clearRandomBehavior();
+  } else {
+    scheduleRandomBehavior();
+  }
+}
+
+async function getWindowGeometry() {
+  const [size, position, scaleFactor] = await Promise.all([
+    appWindow.innerSize(),
+    appWindow.outerPosition(),
+    appWindow.scaleFactor(),
+  ]);
+
+  return {
+    width: size.width / scaleFactor,
+    height: size.height / scaleFactor,
+    x: position.x / scaleFactor,
+    y: position.y / scaleFactor,
+  };
+}
+
+async function getLogicalWorkArea() {
+  const monitor = await currentMonitor();
+  if (!monitor) return null;
+
+  const scale = monitor.scaleFactor;
+  return {
+    x: monitor.workArea.position.x / scale,
+    y: monitor.workArea.position.y / scale,
+    width: monitor.workArea.size.width / scale,
+    height: monitor.workArea.size.height / scale,
+  };
+}
+
+function waitForViewportSize(width: number, height: number, timeout = 220) {
+  return new Promise<void>((resolve) => {
+    const started = performance.now();
+    const check = () => {
+      const matches =
+          Math.abs(window.innerWidth - width) < 2 &&
+          Math.abs(window.innerHeight - height) < 2;
+
+      if (matches || performance.now() - started > timeout) {
+        resolve();
+        return;
+      }
+
+      window.requestAnimationFrame(check);
+    };
+
+    check();
+  });
+}
+
+async function expandMenuWindow(pointerX: number, pointerY: number) {
+  if (!addPanel) return { pointerX, pointerY };
+
+  const geometry = await getWindowGeometry();
+  const workArea = await getLogicalWorkArea();
+  const maxWidth = workArea ? Math.max(260, workArea.width - 8) : 520;
+  const maxHeight = workArea ? Math.max(300, workArea.height - 8) : 760;
+  const panelWidth = Math.min(320, Math.max(220, maxWidth - 16));
+
+  const previousWidth = addPanel.style.width;
+  const previousMaxHeight = addPanel.style.maxHeight;
+  addPanel.style.width = `${panelWidth}px`;
+  addPanel.style.maxHeight = "none";
+  const naturalHeight = addPanel.scrollHeight;
+  addPanel.style.width = previousWidth;
+  addPanel.style.maxHeight = previousMaxHeight;
+
+  const targetWidth = Math.min(
+      Math.max(geometry.width, panelWidth + 16),
+      maxWidth
+  );
+  const targetHeight = Math.min(
+      Math.max(geometry.height, naturalHeight + 16),
+      maxHeight
+  );
+
+  if (
+      targetWidth <= geometry.width + 0.5 &&
+      targetHeight <= geometry.height + 0.5
+  ) {
+    return { pointerX, pointerY };
+  }
+
+  let targetX = geometry.x - (targetWidth - geometry.width) / 2;
+  let targetY = geometry.y - (targetHeight - geometry.height) / 2;
+
+  if (workArea) {
+    targetX = clamp(
+        targetX,
+        workArea.x + 4,
+        workArea.x + workArea.width - targetWidth - 4
+    );
+    targetY = clamp(
+        targetY,
+        workArea.y + 4,
+        workArea.y + workArea.height - targetHeight - 4
+    );
+  }
+
+  menuWindowState = geometry;
+
+  try {
+    await appWindow.setSize(new LogicalSize(targetWidth, targetHeight));
+    await appWindow.setPosition(new LogicalPosition(targetX, targetY));
+  } catch (error) {
+    menuWindowState = null;
+    throw error;
+  }
+
+  await waitForViewportSize(targetWidth, targetHeight);
+
+  return {
+    pointerX: geometry.x + pointerX - targetX,
+    pointerY: geometry.y + pointerY - targetY,
+  };
+}
+
+function restoreMenuWindow() {
+  if (menuWindowRestore) return menuWindowRestore;
+
+  const state = menuWindowState;
+  menuWindowState = null;
+
+  if (!state) {
+    return Promise.resolve();
+  }
+
+  menuWindowRestore = (async () => {
+    try {
+      await appWindow.setSize(new LogicalSize(state.width, state.height));
+      await appWindow.setPosition(new LogicalPosition(state.x, state.y));
+    } catch (error) {
+      console.error("恢复宠物窗口尺寸失败：", error);
+    } finally {
+      menuWindowRestore = null;
+    }
+  })();
+
+  return menuWindowRestore;
+}
+
+async function openMenuAt(pointerX: number, pointerY: number) {
   lastPointerX = pointerX;
   lastPointerY = pointerY;
 
   selectedImageIndex = currentExpression;
   updateThumbnailSelection();
   void updatePetCount();
-  positionPanel(pointerX, pointerY);
+
+  if (menuWindowRestore) {
+    await menuWindowRestore;
+  }
+
+  if (!menuWindowState) {
+    try {
+      const adjusted = await expandMenuWindow(pointerX, pointerY);
+      lastPointerX = adjusted.pointerX;
+      lastPointerY = adjusted.pointerY;
+    } catch (error) {
+      console.error("展开菜单窗口失败：", error);
+    }
+  }
+
+  positionPanel(lastPointerX, lastPointerY);
   setPanelOpen(true);
 
   void appWindow.setFocus().catch((error) => {
@@ -151,6 +368,15 @@ function setExpression(index: number, animate = true) {
 
   if (petImage) {
     petImage.src = petExpressions[currentExpression];
+
+    if (animate && !reduceMotionMedia.matches) {
+      petImage.style.opacity = "0.35";
+      window.requestAnimationFrame(() => {
+        if (petImage) {
+          petImage.style.opacity = "1";
+        }
+      });
+    }
   }
 
   if (animate && pet) {
@@ -210,8 +436,8 @@ function clamp(value: number, min: number, max: number) {
 function positionPanel(pointerX: number, pointerY: number) {
   if (!addPanel) return;
 
-  const margin = 8;
-  const gap = 8;
+  const margin = 4;
+  const gap = 6;
   const viewportWidth = window.innerWidth;
   const viewportHeight = window.innerHeight;
   const panelWidth = addPanel.offsetWidth;
@@ -228,12 +454,21 @@ function positionPanel(pointerX: number, pointerY: number) {
   const spaceAbove = Math.max(0, pointerY - gap - margin);
 
   // Prefer opening below; switch to above when there is more room there.
-  const placeBelow =
-      spaceBelow >= desiredHeightInViewport || spaceBelow >= spaceAbove;
-  const availableHeight = Math.max(
-      1,
-      Math.min(placeBelow ? spaceBelow : spaceAbove, maxAvailableHeight)
-  );
+  const fitsBelow = spaceBelow >= desiredHeightInViewport;
+  const fitsAbove = spaceAbove >= desiredHeightInViewport;
+  let placeBelow = fitsBelow || (!fitsAbove && spaceBelow >= spaceAbove);
+  let availableHeight: number;
+
+  if (fitsBelow || fitsAbove) {
+    availableHeight = Math.max(
+        1,
+        Math.min(placeBelow ? spaceBelow : spaceAbove, maxAvailableHeight)
+    );
+  } else {
+    // 两侧都放不下完整菜单时，使用窗口全部可用高度并允许内部滚动。
+    placeBelow = spaceBelow >= spaceAbove;
+    availableHeight = maxAvailableHeight;
+  }
 
   addPanel.style.maxHeight = `${availableHeight}px`;
 
@@ -264,6 +499,10 @@ function setPanelOpen(open: boolean) {
   if (open && petCountInput) {
     petCountInput.focus();
     petCountInput.select();
+  }
+
+  if (!open) {
+    void restoreMenuWindow();
   }
 }
 
@@ -366,7 +605,7 @@ if (pet && petImage) {
   pet.addEventListener("dblclick", (event) => {
     event.preventDefault();
     cancelPendingClick();
-    openMenuAt(event.clientX, event.clientY);
+    void openMenuAt(event.clientX, event.clientY);
   });
 
   // 按住 Command + 触控板滑动，调整桌宠大小
@@ -376,6 +615,11 @@ if (pet && petImage) {
         if (!event.metaKey) return;
 
         event.preventDefault();
+
+        if (addPanel?.classList.contains("open")) {
+          setPanelOpen(false);
+          await restoreMenuWindow();
+        }
 
         const change = event.deltaY < 0 ? 10 : -10;
         petSize = Math.max(80, Math.min(240, petSize + change));
@@ -396,6 +640,10 @@ if (pet && petImage) {
 }
 
 closeAddPanelButton?.addEventListener("click", () => {
+  setPanelOpen(false);
+});
+
+closeMenuButton?.addEventListener("click", () => {
   setPanelOpen(false);
 });
 
@@ -504,7 +752,22 @@ document.addEventListener("pointerdown", (event) => {
 
 window.addEventListener("focus", () => {
   void updatePetCount();
+  syncAnimationState();
 });
+
+window.addEventListener("blur", () => {
+  syncAnimationState();
+});
+
+document.addEventListener("visibilitychange", () => {
+  syncAnimationState();
+});
+
+reduceMotionMedia.addEventListener("change", () => {
+  syncAnimationState();
+});
+
+syncAnimationState();
 
 window.addEventListener("resize", () => {
   if (!addPanel?.classList.contains("open")) return;

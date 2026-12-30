@@ -9,11 +9,13 @@ body {
 }
 
 .pet-image {
+    display: block;
     width: 140px;
     height: 140px;
   object-fit: contain;
   animation: none;
-  transition: transform 0.25s ease;
+  transition: transform 0.25s ease, opacity 0.2s ease;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.14));
   -webkit-user-drag: none;
   user-select: none;
 }
@@ -21,6 +23,54 @@ body {
 .pet {
   user-select: none;
   -webkit-user-select: none;
+  animation: pet-breathe 5.5s ease-in-out infinite;
+  will-change: transform;
+}
+
+@keyframes pet-breathe {
+  0%, 100% {
+    transform: translateY(0);
+  }
+
+  50% {
+    transform: translateY(-2px);
+  }
+}
+
+.pet:hover .pet-image {
+  transform: translateY(-2px) scale(1.03);
+}
+
+.pet-image.blink {
+  animation: pet-blink 0.18s ease;
+}
+
+@keyframes pet-blink {
+  0%, 100% {
+    transform: scaleY(1);
+  }
+
+  50% {
+    transform: scaleY(0.94);
+  }
+}
+
+.pet-image.sway {
+  animation: pet-sway 1.4s ease-in-out;
+}
+
+@keyframes pet-sway {
+  0%, 100% {
+    transform: rotate(0deg);
+  }
+
+  30% {
+    transform: rotate(-2.5deg);
+  }
+
+  70% {
+    transform: rotate(2.5deg);
+  }
 }
 
 @keyframes idle {
@@ -69,7 +119,6 @@ body {
   display: flex;
   justify-content: center;
   align-items: center;
-  padding-top: 30px;
   background: transparent;
 }
 
@@ -91,18 +140,17 @@ body {
   z-index: 20;
   display: flex;
   flex-direction: column;
-  width: min(232px, calc(100vw - 16px));
-  max-height: calc(100vh - 16px);
+  width: min(320px, calc(100vw - 8px));
+  max-height: calc(100vh - 8px);
   box-sizing: border-box;
-  overflow-y: auto;
-  overflow-x: hidden;
-  padding: 12px 12px 10px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.97);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.2);
+  overflow: hidden;
+  padding: 16px 18px 14px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.98);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
   color: #4f3b46;
   font-family: "Hiragino Maru Gothic ProN", "PingFang SC", sans-serif;
-  font-size: 12px;
+  font-size: 13px;
   opacity: 0;
   pointer-events: none;
   transform: translateY(8px) scale(0.98);
@@ -115,23 +163,31 @@ body {
   transform: translateY(0) scale(1);
 }
 
+.menu-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 2px;
+}
+
 .add-panel-title {
   display: flex;
   flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 9px;
-  padding-right: 20px;
-  font-size: 13px;
+  margin-bottom: 13px;
+  padding-right: 24px;
+  font-size: 15px;
   font-weight: 700;
   letter-spacing: 0.5px;
 }
 
 .panel-close {
   position: absolute;
-  top: 5px;
-  right: 6px;
+  top: 9px;
+  right: 10px;
   width: 22px;
   height: 22px;
   padding: 0;
@@ -153,7 +209,7 @@ body {
   display: grid;
   flex-shrink: 0;
   grid-template-columns: auto 1fr auto;
-  gap: 6px;
+  gap: 10px;
   align-items: center;
 }
 
@@ -164,7 +220,7 @@ body {
 .add-panel-row input {
   width: 100%;
   box-sizing: border-box;
-  padding: 5px 8px;
+  padding: 7px 10px;
   border: 1px solid #ecd7e2;
   border-radius: 8px;
   outline: none;
@@ -180,7 +236,7 @@ body {
 }
 
 .add-confirm {
-  padding: 6px 12px;
+  padding: 8px 16px;
   border: 0;
   border-radius: 8px;
   background: #e581aa;
@@ -203,8 +259,8 @@ body {
 .import-pet-button {
   flex-shrink: 0;
   width: 100%;
-  margin-top: 8px;
-  padding: 6px 10px;
+  margin-top: 12px;
+  padding: 8px 12px;
   border: 1px solid #ecd7e2;
   border-radius: 8px;
   background: #fffafd;
@@ -222,8 +278,8 @@ body {
 .close-pet-button {
   flex-shrink: 0;
   width: 100%;
-  margin-top: 10px;
-  padding: 6px 10px;
+  margin-top: 14px;
+  padding: 8px 12px;
   border: 1px solid #f0cfd9;
   border-radius: 8px;
   background: #fff6f9;
@@ -243,42 +299,63 @@ body {
   cursor: not-allowed;
 }
 
+.close-menu-button {
+  flex-shrink: 0;
+  width: 100%;
+  margin-top: 10px;
+  padding: 8px 12px;
+  border: 1px solid #e6d6dd;
+  border-radius: 10px;
+  background: #f7f2f4;
+  color: #6f5a66;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.close-menu-button:hover {
+  background: #eee6ea;
+}
+
 .add-panel-label {
   flex-shrink: 0;
-  margin-top: 10px;
-  margin-bottom: 5px;
+  margin-top: 14px;
+  margin-bottom: 8px;
   color: #8f7181;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .pet-thumbnails {
   display: grid;
   flex: 0 1 auto;
   min-height: 0;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 4px;
-  max-height: 140px;
-  overflow-y: auto;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  padding: 2px 2px 4px 0;
 }
 
 .pet-thumb {
   aspect-ratio: 1;
-  padding: 2px;
-  border: 2px solid transparent;
-  border-radius: 8px;
-  background: #f8f1f5;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: #e9dfe5;
+  box-shadow: inset 0 0 0 1px rgba(80, 50, 65, 0.05);
+  outline: 2px solid transparent;
+  outline-offset: 1px;
   cursor: pointer;
   overflow: hidden;
-  transition: border-color 0.15s ease, background 0.15s ease;
+  transition: outline-color 0.15s ease, background 0.15s ease;
 }
 
 .pet-thumb:hover {
-  background: #fff3f9;
+  background: #f5eaf0;
 }
 
 .pet-thumb.selected {
-  border-color: #e581aa;
-  background: #ffeaf4;
+  outline-color: #e581aa;
+  background: #f8dce8;
 }
 
 .pet-thumb img {
@@ -315,8 +392,25 @@ body {
   transform: translateX(-50%) translateY(0);
 }
 
-/* 缩到最小时，右键面板仍然可以使用 */
-@media (max-width: 180px), (max-height: 180px) {
+.animations-paused .pet,
+.animations-paused .pet-image {
+  animation-play-state: paused !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pet,
+  .pet-image {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .pet:hover .pet-image {
+    transform: none;
+  }
+}
+
+/* 窗口较小时，菜单仍然可以使用 */
+@media (max-width: 220px), (max-height: 220px) {
   .add-panel {
     padding: 8px;
   }
