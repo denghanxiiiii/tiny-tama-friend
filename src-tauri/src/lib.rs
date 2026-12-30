@@ -12,7 +12,7 @@ use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder}
 const PET_WINDOW_WIDTH: f64 = 200.0;
 const PET_WINDOW_HEIGHT: f64 = 200.0;
 const MAX_PETS_PER_ADD: usize = 100;
-const PET_IMAGE_COUNT: usize = 14;
+const PET_IMAGE_COUNT: usize = 16;
 const INITIAL_PETS_ENV: &str = "TINYTAMA_FRIEND_PETS";
 
 static NEXT_PET_ID: AtomicUsize = AtomicUsize::new(2);

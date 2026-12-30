@@ -41,6 +41,8 @@ const petExpressions = [
   "/pet/pet12.png",
   "/pet/pet13.png",
   "/pet/pet14.png",
+  "/pet/pet15.png",
+  "/pet/pet16.png",
 ];
 
 // 只有这些睁眼素材存在对应的闭眼素材；自定义导入图片不会被匹配。
