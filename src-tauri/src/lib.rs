@@ -1,0 +1,254 @@
+// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+
+const PET_WINDOW_WIDTH: f64 = 260.0;
+const PET_WINDOW_HEIGHT: f64 = 300.0;
+const MAX_PETS_PER_ADD: usize = 100;
+const PET_IMAGE_COUNT: usize = 14;
+const INITIAL_PETS_ENV: &str = "TINYTAMA_FRIEND_PETS";
+
+static NEXT_PET_ID: AtomicUsize = AtomicUsize::new(2);
+
+fn is_pet_window(label: &str) -> bool {
+    label == "main" || label.starts_with("pet-")
+}
+
+fn pet_window_count(app: &AppHandle) -> usize {
+    app.webview_windows()
+        .keys()
+        .filter(|label| is_pet_window(label))
+        .count()
+}
+
+fn next_pet_label() -> String {
+    format!("pet-{}", NEXT_PET_ID.fetch_add(1, Ordering::Relaxed))
+}
+
+fn build_pet_window(
+    app: &AppHandle,
+    label: &str,
+    image_index: usize,
+    position: Option<(f64, f64)>,
+    custom_image: Option<&str>,
+) -> tauri::Result<WebviewWindow> {
+    let mut initialization_script =
+        format!("window.__PET_INITIAL_INDEX__ = {};", image_index);
+    if let Some(image_data) = custom_image {
+        let image_json = serde_json::to_string(image_data)
+            .unwrap_or_else(|_| "\"\"".to_string());
+        initialization_script.push_str(&format!(
+            "window.__PET_INITIAL_CUSTOM_IMAGE__ = {};",
+            image_json
+        ));
+    }
+
+    let mut builder = WebviewWindowBuilder::new(
+        app,
+        label,
+        WebviewUrl::App("index.html".into()),
+    )
+    .title("TinyTama Friend")
+    .inner_size(PET_WINDOW_WIDTH, PET_WINDOW_HEIGHT)
+    .resizable(false)
+    .decorations(false)
+    .transparent(true)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .accept_first_mouse(true)
+    // Pass the initial material to the webview before the page starts loading.
+    .initialization_script(initialization_script);
+
+    if let Some((x, y)) = position {
+        builder = builder.position(x, y);
+    } else {
+        builder = builder.center();
+    }
+
+    builder.build()
+}
+
+#[tauri::command]
+fn greet(name: &str) -> String {
+    format!("Hello, {}! You've been greeted from Rust!", name)
+}
+
+#[tauri::command]
+fn spawn_pets(
+    app: AppHandle,
+    window: WebviewWindow,
+    count: usize,
+    image_index: usize,
+    image_data: Option<String>,
+) -> Result<Vec<String>, String> {
+    if count == 0 {
+        return Err("添加数量必须大于 0".into());
+    }
+    if count > MAX_PETS_PER_ADD {
+        return Err(format!("单次最多添加 {} 个宠物", MAX_PETS_PER_ADD));
+    }
+
+    let scale_factor = window.scale_factor().unwrap_or(1.0);
+    let base_position = window
+        .outer_position()
+        .ok()
+        .map(|position| {
+            (
+                position.x as f64 / scale_factor,
+                position.y as f64 / scale_factor,
+            )
+        });
+
+    let work_area = window.current_monitor().ok().flatten().map(|monitor| {
+        let area = monitor.work_area();
+        let scale = monitor.scale_factor();
+        (
+            area.position.x as f64 / scale,
+            area.position.y as f64 / scale,
+            area.size.width as f64 / scale,
+            area.size.height as f64 / scale,
+        )
+    });
+
+    let mut labels = Vec::with_capacity(count);
+
+    for index in 0..count {
+        let label = next_pet_label();
+
+        let position = base_position.map(|(base_x, base_y)| {
+            let mut x = base_x + 32.0 * (index as f64 + 1.0);
+            let mut y = base_y + 32.0 * (index as f64 + 1.0);
+
+            if let Some((area_x, area_y, area_width, area_height)) = work_area {
+                let usable_width = (area_width - PET_WINDOW_WIDTH).max(0.0);
+                let usable_height = (area_height - PET_WINDOW_HEIGHT).max(0.0);
+
+                if usable_width > 0.0 {
+                    x = area_x + (x - area_x).rem_euclid(usable_width);
+                } else {
+                    x = area_x;
+                }
+
+                if usable_height > 0.0 {
+                    y = area_y + (y - area_y).rem_euclid(usable_height);
+                } else {
+                    y = area_y;
+                }
+            }
+
+            (x, y)
+        });
+
+        let created = build_pet_window(
+            &app,
+            &label,
+            image_index,
+            position,
+            image_data.as_deref(),
+        )
+        .map_err(|error| format!("创建桌宠窗口失败：{error}"))?;
+
+        labels.push(created.label().to_string());
+    }
+
+    Ok(labels)
+}
+
+#[tauri::command]
+fn close_pet(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    if pet_window_count(&app) <= 1 {
+        return Err("至少保留一个桌宠".into());
+    }
+
+    window.close().map_err(|error| format!("关闭桌宠失败：{error}"))
+}
+
+#[tauri::command]
+fn pet_count(app: AppHandle) -> usize {
+    pet_window_count(&app)
+}
+
+fn spawn_initial_pets(app: &AppHandle) {
+    let requested_count = match std::env::var(INITIAL_PETS_ENV) {
+        Ok(value) => value.trim().parse::<usize>().unwrap_or(1),
+        Err(_) => return,
+    };
+    let total = requested_count.min(MAX_PETS_PER_ADD);
+
+    if total <= 1 {
+        return;
+    }
+
+    let monitor = app.primary_monitor().ok().flatten();
+    let (area_x, area_y, area_width, area_height) = monitor
+        .map(|monitor| {
+            let area = monitor.work_area();
+            let scale = monitor.scale_factor();
+            (
+                area.position.x as f64 / scale,
+                area.position.y as f64 / scale,
+                area.size.width as f64 / scale,
+                area.size.height as f64 / scale,
+            )
+        })
+        .unwrap_or((0.0, 0.0, 0.0, 0.0));
+
+    let spacing_x = 280.0;
+    let spacing_y = 320.0;
+    let columns = if area_width > 40.0 {
+        ((area_width - 40.0) / spacing_x).floor().max(1.0) as usize
+    } else {
+        1
+    };
+
+    for index in 1..total {
+        let label = next_pet_label();
+        let column = index % columns;
+        let row = index / columns;
+
+        let mut x = area_x + 20.0 + column as f64 * spacing_x;
+        let mut y = area_y + 20.0 + row as f64 * spacing_y;
+
+        if area_width > 0.0 {
+            let max_x = area_x + (area_width - PET_WINDOW_WIDTH).max(0.0);
+            if max_x >= area_x {
+                x = x.clamp(area_x, max_x);
+            }
+        }
+
+        if area_height > 0.0 {
+            let max_y = area_y + (area_height - PET_WINDOW_HEIGHT).max(0.0);
+            if max_y >= area_y {
+                y = y.clamp(area_y, max_y);
+            }
+        }
+
+        // Give each initial pet a different starting material when possible.
+        let image_index = index % PET_IMAGE_COUNT;
+
+        if let Err(error) =
+            build_pet_window(app, &label, image_index, Some((x, y)), None)
+        {
+            eprintln!("创建初始桌宠失败：{error}");
+        }
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            spawn_initial_pets(app.handle());
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            greet,
+            spawn_pets,
+            close_pet,
+            pet_count
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

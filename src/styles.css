@@ -1,0 +1,341 @@
+html,
+body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: transparent;
+}
+
+.pet-image {
+    width: 140px;
+    height: 140px;
+  object-fit: contain;
+  animation: none;
+  transition: transform 0.25s ease;
+  -webkit-user-drag: none;
+  user-select: none;
+}
+
+.pet {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+@keyframes idle {
+  0%, 100% {
+    transform: translateY(0) rotate(0deg);
+  }
+
+  50% {
+    transform: translateY(-5px) rotate(2deg);
+  }
+}
+
+.pet.happy .pet-image {
+  animation: happy 0.5s ease;
+}
+
+@keyframes happy {
+  0% { transform: translateY(0) scale(1); }
+  50% { transform: translateY(-18px) scale(1.12); }
+  100% { transform: translateY(0) scale(1); }
+}
+
+.pet-hint {
+  margin-top: 10px;
+  color: #b99aaa;
+  font-family: "Hiragino Maru Gothic ProN",
+  "Yu Gothic",
+  sans-serif;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 2px;
+  opacity: 0;
+  transform: translateY(4px);
+  transition: all 0.3s ease;
+}
+
+.pet:hover .pet-hint {
+  opacity: 0.85;
+  transform: translateY(0);
+}
+.desktop {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  box-sizing: border-box;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding-top: 30px;
+  background: transparent;
+}
+
+.pet-count-label {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #ffeaf4;
+  color: #a06a83;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* 添加面板 */
+.add-panel {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  width: min(232px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  box-sizing: border-box;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 12px 12px 10px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.97);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.2);
+  color: #4f3b46;
+  font-family: "Hiragino Maru Gothic ProN", "PingFang SC", sans-serif;
+  font-size: 12px;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(8px) scale(0.98);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.add-panel.open {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0) scale(1);
+}
+
+.add-panel-title {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 9px;
+  padding-right: 20px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+}
+
+.panel-close {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #a98799;
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.panel-close:hover {
+  background: #f7e9f0;
+  color: #c3537b;
+}
+
+.add-panel-row {
+  display: grid;
+  flex-shrink: 0;
+  grid-template-columns: auto 1fr auto;
+  gap: 6px;
+  align-items: center;
+}
+
+.add-panel-row label {
+  font-weight: 600;
+}
+
+.add-panel-row input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 5px 8px;
+  border: 1px solid #ecd7e2;
+  border-radius: 8px;
+  outline: none;
+  background: #fffafd;
+  color: #4f3b46;
+  font-family: inherit;
+  font-size: 12px;
+}
+
+.add-panel-row input:focus {
+  border-color: #e581aa;
+  box-shadow: 0 0 0 2px rgba(229, 129, 170, 0.14);
+}
+
+.add-confirm {
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: #e581aa;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.add-confirm:hover:not(:disabled) {
+  background: #d56a96;
+}
+
+.add-confirm:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
+.import-pet-button {
+  flex-shrink: 0;
+  width: 100%;
+  margin-top: 8px;
+  padding: 6px 10px;
+  border: 1px solid #ecd7e2;
+  border-radius: 8px;
+  background: #fffafd;
+  color: #8c5f76;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.import-pet-button:hover {
+  background: #fff0f7;
+}
+
+.close-pet-button {
+  flex-shrink: 0;
+  width: 100%;
+  margin-top: 10px;
+  padding: 6px 10px;
+  border: 1px solid #f0cfd9;
+  border-radius: 8px;
+  background: #fff6f9;
+  color: #b95b7e;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.close-pet-button:hover:not(:disabled) {
+  background: #ffe6ef;
+}
+
+.close-pet-button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.add-panel-label {
+  flex-shrink: 0;
+  margin-top: 10px;
+  margin-bottom: 5px;
+  color: #8f7181;
+  font-size: 11px;
+}
+
+.pet-thumbnails {
+  display: grid;
+  flex: 0 1 auto;
+  min-height: 0;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 4px;
+  max-height: 140px;
+  overflow-y: auto;
+}
+
+.pet-thumb {
+  aspect-ratio: 1;
+  padding: 2px;
+  border: 2px solid transparent;
+  border-radius: 8px;
+  background: #f8f1f5;
+  cursor: pointer;
+  overflow: hidden;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.pet-thumb:hover {
+  background: #fff3f9;
+}
+
+.pet-thumb.selected {
+  border-color: #e581aa;
+  background: #ffeaf4;
+}
+
+.pet-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.toast {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  z-index: 30;
+  max-width: calc(100vw - 20px);
+  box-sizing: border-box;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: rgba(61, 42, 54, 0.88);
+  color: #ffffff;
+  font-family: "Hiragino Maru Gothic ProN", "PingFang SC", sans-serif;
+  font-size: 11px;
+  line-height: 1.2;
+  text-align: center;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-50%) translateY(-4px);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.toast.show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+/* 缩到最小时，右键面板仍然可以使用 */
+@media (max-width: 180px), (max-height: 180px) {
+  .add-panel {
+    padding: 8px;
+  }
+
+  .add-panel-title {
+    margin-bottom: 4px;
+    font-size: 12px;
+  }
+
+  .add-panel-row input {
+    padding: 3px 6px;
+  }
+
+  .add-panel-label {
+    margin-top: 6px;
+    margin-bottom: 3px;
+  }
+
+  .pet-thumbnails {
+    gap: 2px;
+  }
+}

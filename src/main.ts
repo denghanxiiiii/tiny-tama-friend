@@ -1,0 +1,515 @@
+
+import "./styles.css";
+import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { LogicalSize } from "@tauri-apps/api/dpi";
+
+declare global {
+  interface Window {
+    __PET_INITIAL_INDEX__?: number;
+    __PET_INITIAL_CUSTOM_IMAGE__?: string;
+  }
+}
+
+const appWindow = getCurrentWindow();
+const pet = document.querySelector<HTMLDivElement>("#pet");
+const petImage = document.querySelector<HTMLImageElement>(".pet-image");
+const addPanel = document.querySelector<HTMLElement>("#add-panel");
+const petThumbnails = document.querySelector<HTMLDivElement>("#pet-thumbnails");
+const petCountLabel = document.querySelector<HTMLSpanElement>("#pet-count-label");
+const petCountInput = document.querySelector<HTMLInputElement>("#pet-count");
+const addPetsButton = document.querySelector<HTMLButtonElement>("#add-pets");
+const importPetButton = document.querySelector<HTMLButtonElement>("#import-pet-image");
+const petImageInput = document.querySelector<HTMLInputElement>("#pet-image-input");
+const closeAddPanelButton = document.querySelector<HTMLButtonElement>("#close-add-panel");
+const closePetButton = document.querySelector<HTMLButtonElement>("#close-pet");
+const toast = document.querySelector<HTMLDivElement>("#toast");
+
+const petExpressions = [
+  "/pet/pet1.png",
+  "/pet/pet2.png",
+  "/pet/pet3.png",
+  "/pet/pet4.png",
+  "/pet/pet5.png",
+  "/pet/pet6.png",
+  "/pet/pet7.png",
+  "/pet/pet8.png",
+  "/pet/pet9.png",
+  "/pet/pet10.png",
+  "/pet/pet11.png",
+  "/pet/pet12.png",
+  "/pet/pet13.png",
+  "/pet/pet14.png",
+];
+
+const initialCustomImage = window.__PET_INITIAL_CUSTOM_IMAGE__;
+if (initialCustomImage) {
+  petExpressions.push(initialCustomImage);
+}
+
+const initialExpression = initialCustomImage
+    ? petExpressions.length - 1
+    : Number(window.__PET_INITIAL_INDEX__ ?? 0);
+let currentExpression =
+    Number.isInteger(initialExpression) &&
+    initialExpression >= 0 &&
+    initialExpression < petExpressions.length
+        ? initialExpression
+        : 0;
+let selectedImageIndex = (currentExpression + 1) % petExpressions.length;
+let petSize = 140;
+let toastTimer: number | undefined;
+let lastPointerX = window.innerWidth / 2;
+let lastPointerY = window.innerHeight / 2;
+let clickTimer: number | undefined;
+let pointerStart: { pointerId: number; x: number; y: number } | null = null;
+let suppressClick = false;
+
+function formatError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function showToast(message: string) {
+  if (!toast) return;
+
+  toast.textContent = message;
+  toast.classList.add("show");
+
+  if (toastTimer) {
+    window.clearTimeout(toastTimer);
+  }
+
+  toastTimer = window.setTimeout(() => {
+    toast.classList.remove("show");
+  }, 2200);
+}
+
+function cancelPendingClick() {
+  if (clickTimer === undefined) return;
+  window.clearTimeout(clickTimer);
+  clickTimer = undefined;
+}
+
+function openMenuAt(pointerX: number, pointerY: number) {
+  lastPointerX = pointerX;
+  lastPointerY = pointerY;
+
+  selectedImageIndex = currentExpression;
+  updateThumbnailSelection();
+  void updatePetCount();
+  positionPanel(pointerX, pointerY);
+  setPanelOpen(true);
+
+  void appWindow.setFocus().catch((error) => {
+    console.error("窗口聚焦失败：", error);
+  });
+}
+
+function readImageFile(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error ?? new Error("读取图片失败"));
+    reader.readAsDataURL(file);
+  });
+}
+
+function resizeImageDataUrl(dataUrl: string, maxSize = 512): Promise<string> {
+  return new Promise((resolve) => {
+    const image = new Image();
+    image.onload = () => {
+      const largestSide = Math.max(image.width, image.height);
+      const scale = Math.min(1, maxSize / largestSide);
+
+      if (scale === 1) {
+        resolve(dataUrl);
+        return;
+      }
+
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(image.width * scale));
+      canvas.height = Math.max(1, Math.round(image.height * scale));
+      const context = canvas.getContext("2d");
+
+      if (!context) {
+        resolve(dataUrl);
+        return;
+      }
+
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      resolve(canvas.toDataURL("image/png"));
+    };
+    image.onerror = () => resolve(dataUrl);
+    image.src = dataUrl;
+  });
+}
+
+function setExpression(index: number, animate = true) {
+  currentExpression =
+      ((index % petExpressions.length) + petExpressions.length) %
+      petExpressions.length;
+
+  if (petImage) {
+    petImage.src = petExpressions[currentExpression];
+  }
+
+  if (animate && pet) {
+    pet.classList.remove("happy");
+    void pet.offsetWidth;
+    pet.classList.add("happy");
+
+    setTimeout(() => {
+      pet.classList.remove("happy");
+    }, 500);
+  }
+}
+
+function updateThumbnailSelection() {
+  petThumbnails?.querySelectorAll<HTMLButtonElement>(".pet-thumb").forEach(
+      (button) => {
+        const isSelected = Number(button.dataset.index) === selectedImageIndex;
+        button.classList.toggle("selected", isSelected);
+        button.setAttribute("aria-pressed", String(isSelected));
+      }
+  );
+}
+
+function buildThumbnails() {
+  if (!petThumbnails) return;
+
+  petExpressions.forEach((src, index) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "pet-thumb";
+    button.dataset.index = String(index);
+    button.title = `素材 ${index + 1}`;
+    button.setAttribute("aria-label", `素材 ${index + 1}`);
+
+    const image = document.createElement("img");
+    image.src = src;
+    image.alt = `素材 ${index + 1}`;
+    image.draggable = false;
+
+    button.append(image);
+    button.addEventListener("click", () => {
+      selectedImageIndex = index;
+      updateThumbnailSelection();
+      setExpression(index);
+    });
+
+    petThumbnails.append(button);
+  });
+
+  updateThumbnailSelection();
+}
+
+function clamp(value: number, min: number, max: number) {
+  return Math.min(Math.max(value, min), max);
+}
+
+function positionPanel(pointerX: number, pointerY: number) {
+  if (!addPanel) return;
+
+  const margin = 8;
+  const gap = 8;
+  const viewportWidth = window.innerWidth;
+  const viewportHeight = window.innerHeight;
+  const panelWidth = addPanel.offsetWidth;
+
+  // Read the full natural height before applying the available-space limit.
+  const previousMaxHeight = addPanel.style.maxHeight;
+  addPanel.style.maxHeight = "none";
+  const desiredHeight = addPanel.scrollHeight;
+  addPanel.style.maxHeight = previousMaxHeight;
+
+  const maxAvailableHeight = Math.max(1, viewportHeight - margin * 2);
+  const desiredHeightInViewport = Math.min(desiredHeight, maxAvailableHeight);
+  const spaceBelow = Math.max(0, viewportHeight - pointerY - gap - margin);
+  const spaceAbove = Math.max(0, pointerY - gap - margin);
+
+  // Prefer opening below; switch to above when there is more room there.
+  const placeBelow =
+      spaceBelow >= desiredHeightInViewport || spaceBelow >= spaceAbove;
+  const availableHeight = Math.max(
+      1,
+      Math.min(placeBelow ? spaceBelow : spaceAbove, maxAvailableHeight)
+  );
+
+  addPanel.style.maxHeight = `${availableHeight}px`;
+
+  const renderedHeight = Math.min(desiredHeight, availableHeight);
+  const top = placeBelow
+      ? pointerY + gap
+      : pointerY - gap - renderedHeight;
+
+  // Clamp both axes so the panel can never leave the Tauri viewport.
+  addPanel.style.top = `${clamp(
+      top,
+      margin,
+      Math.max(margin, viewportHeight - renderedHeight - margin)
+  )}px`;
+
+  const left = clamp(
+      pointerX - panelWidth / 2,
+      margin,
+      Math.max(margin, viewportWidth - panelWidth - margin)
+  );
+  addPanel.style.left = `${left}px`;
+}
+
+function setPanelOpen(open: boolean) {
+  addPanel?.classList.toggle("open", open);
+  addPanel?.setAttribute("aria-hidden", String(!open));
+
+  if (open && petCountInput) {
+    petCountInput.focus();
+    petCountInput.select();
+  }
+}
+
+async function updatePetCount() {
+  try {
+    const count = await invoke<number>("pet_count");
+    if (petCountLabel) {
+      petCountLabel.textContent = `${count} 只`;
+    }
+    if (closePetButton) {
+      closePetButton.disabled = count <= 1;
+      closePetButton.title = count <= 1 ? "至少保留一个桌宠" : "关闭此桌宠";
+    }
+  } catch (error) {
+    console.error("获取桌宠数量失败：", error);
+  }
+}
+
+setExpression(currentExpression, false);
+buildThumbnails();
+void updatePetCount();
+
+if (pet && petImage) {
+  // 左键按住并移动后拖动窗口；未移动则交给单击/双击处理。
+  pet.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+
+    suppressClick = false;
+    cancelPendingClick();
+    pointerStart = {
+      pointerId: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+    };
+
+    try {
+      pet.setPointerCapture(event.pointerId);
+    } catch {
+      // 某些平台不支持 pointer capture 时忽略。
+    }
+  });
+
+  pet.addEventListener("pointermove", (event) => {
+    if (!pointerStart || event.pointerId !== pointerStart.pointerId) return;
+    if ((event.buttons & 1) === 0) {
+      pointerStart = null;
+      return;
+    }
+
+    const distance = Math.hypot(
+        event.clientX - pointerStart.x,
+        event.clientY - pointerStart.y
+    );
+    if (distance < 5) return;
+
+    pointerStart = null;
+    suppressClick = true;
+    cancelPendingClick();
+
+    try {
+      pet.releasePointerCapture(event.pointerId);
+    } catch {
+      // 忽略释放失败。
+    }
+
+    void appWindow.startDragging().catch((error) => {
+      console.error("窗口拖动失败：", error);
+    });
+  });
+
+  pet.addEventListener("pointerup", (event) => {
+    if (pointerStart?.pointerId === event.pointerId) {
+      pointerStart = null;
+    }
+  });
+
+  pet.addEventListener("pointercancel", () => {
+    pointerStart = null;
+  });
+
+  // 单次单击延迟切换素材；第二次点击取消，避免双击时误切换。
+  pet.addEventListener("click", (event) => {
+    if (suppressClick) {
+      suppressClick = false;
+      return;
+    }
+    if (event.detail > 1) {
+      cancelPendingClick();
+      return;
+    }
+
+    cancelPendingClick();
+    clickTimer = window.setTimeout(() => {
+      clickTimer = undefined;
+      setExpression(currentExpression + 1);
+    }, 220);
+  });
+
+  // 双击打开简洁菜单。
+  pet.addEventListener("dblclick", (event) => {
+    event.preventDefault();
+    cancelPendingClick();
+    openMenuAt(event.clientX, event.clientY);
+  });
+
+  // 按住 Command + 触控板滑动，调整桌宠大小
+  window.addEventListener(
+      "wheel",
+      async (event) => {
+        if (!event.metaKey) return;
+
+        event.preventDefault();
+
+        const change = event.deltaY < 0 ? 10 : -10;
+        petSize = Math.max(80, Math.min(240, petSize + change));
+
+        petImage.style.width = `${petSize}px`;
+        petImage.style.height = `${petSize}px`;
+
+        try {
+          await appWindow.setSize(
+              new LogicalSize(petSize + 60, petSize + 60)
+          );
+        } catch (error) {
+          console.error("调整窗口大小失败：", error);
+        }
+      },
+      { passive: false }
+  );
+}
+
+closeAddPanelButton?.addEventListener("click", () => {
+  setPanelOpen(false);
+});
+
+addPetsButton?.addEventListener("click", async () => {
+  const rawCount = Number(petCountInput?.value ?? "1");
+  const count = Number.isFinite(rawCount) ? Math.floor(rawCount) : 1;
+
+  if (count < 1) {
+    showToast("数量至少为 1");
+    return;
+  }
+
+  if (count > 100) {
+    showToast("单次最多添加 100 个桌宠");
+    return;
+  }
+
+  if (addPetsButton) {
+    addPetsButton.disabled = true;
+  }
+
+  try {
+    const selectedImage = petExpressions[selectedImageIndex];
+    const isCustomImage = selectedImage?.startsWith("data:") === true;
+    const labels = await invoke<string[]>("spawn_pets", {
+      count,
+      imageIndex: isCustomImage ? 0 : selectedImageIndex,
+      imageData: isCustomImage ? selectedImage : null,
+    });
+    showToast(`已添加 ${labels.length} 个桌宠`);
+    setPanelOpen(false);
+    await updatePetCount();
+  } catch (error) {
+    showToast(formatError(error));
+  } finally {
+    if (addPetsButton) {
+      addPetsButton.disabled = false;
+    }
+  }
+});
+
+importPetButton?.addEventListener("click", () => {
+  if (!petImageInput) return;
+
+  petImageInput.value = "";
+  petImageInput.click();
+});
+
+petImageInput?.addEventListener("change", async () => {
+  const file = petImageInput.files?.[0];
+  if (!file) return;
+
+  if (!file.type.startsWith("image/")) {
+    showToast("请选择图片文件");
+    return;
+  }
+
+  try {
+    const dataUrl = await resizeImageDataUrl(await readImageFile(file), 512);
+    const labels = await invoke<string[]>("spawn_pets", {
+      count: 1,
+      imageIndex: 0,
+      imageData: dataUrl,
+    });
+    showToast(`已添加 ${labels.length} 个本地图片宠物`);
+    setPanelOpen(false);
+    await updatePetCount();
+  } catch (error) {
+    showToast(formatError(error));
+  }
+});
+
+closePetButton?.addEventListener("click", async () => {
+  if (closePetButton.disabled) return;
+
+  closePetButton.disabled = true;
+
+  try {
+    await invoke("close_pet");
+  } catch (error) {
+    showToast(formatError(error));
+    await updatePetCount();
+  }
+});
+
+window.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    setPanelOpen(false);
+  }
+});
+
+// 右键不再打开菜单，同时屏蔽浏览器默认右键菜单。
+window.addEventListener("contextmenu", (event) => {
+  event.preventDefault();
+});
+
+// 点击菜单外部自动收起。
+document.addEventListener("pointerdown", (event) => {
+  if (!addPanel?.classList.contains("open")) return;
+
+  const target = event.target;
+  if (target instanceof Node && addPanel.contains(target)) return;
+
+  setPanelOpen(false);
+});
+
+window.addEventListener("focus", () => {
+  void updatePetCount();
+});
+
+window.addEventListener("resize", () => {
+  if (!addPanel?.classList.contains("open")) return;
+
+  window.requestAnimationFrame(() => {
+    positionPanel(lastPointerX, lastPointerY);
+  });
+});
