@@ -1,8 +1,11 @@
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 use std::collections::HashMap;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
@@ -17,6 +20,59 @@ static CUSTOM_PET_IMAGES: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::n
 
 fn custom_pet_images() -> &'static Mutex<HashMap<String, String>> {
     CUSTOM_PET_IMAGES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn log_file_paths(app: &AppHandle) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+
+    if let Ok(dir) = app.path().app_log_dir() {
+        paths.push(dir.join("tinytama.log"));
+    }
+
+    #[cfg(target_os = "windows")]
+    if let Ok(desktop) = app.path().desktop_dir() {
+        paths.push(desktop.join("TinyTamaLogs").join("tinytama.log"));
+    }
+
+    paths
+}
+
+fn append_log(app: &AppHandle, source: &str, label: Option<&str>, message: &str) {
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis())
+        .unwrap_or(0);
+    let line = format!(
+        "[ts_ms={}] [{}][{}] {}\n",
+        timestamp,
+        source,
+        label.unwrap_or("-"),
+        message
+    );
+
+    for path in log_file_paths(app) {
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+
+        if let Ok(mut file) = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+        {
+            let _ = file.write_all(line.as_bytes());
+            let _ = file.flush();
+        }
+    }
+}
+
+macro_rules! diag_log {
+    ($app:expr, $label:expr, $($arg:tt)*) => {{
+        let label: &str = $label;
+        let message = format!($($arg)*);
+        eprintln!("[TinyTama][Rust][{}] {}", label, message);
+        append_log($app, "rust", Some(label), &message);
+    }};
 }
 
 fn is_pet_window(label: &str) -> bool {
@@ -93,9 +149,10 @@ fn spawn_pets(
     let caller_label = window.label().to_string();
     let started = Instant::now();
 
-    eprintln!(
-        "[TinyTama][Rust][{}] spawn_pets start count={} image_index={} has_image_data={} image_data_len={}",
-        caller_label,
+    diag_log!(
+        &app,
+        &caller_label,
+        "spawn_pets start count={} image_index={} has_image_data={} image_data_len={}",
         count,
         image_index,
         image_data.is_some(),
@@ -103,16 +160,15 @@ fn spawn_pets(
     );
 
     if count == 0 {
-        eprintln!(
-            "[TinyTama][Rust][{}] spawn_pets invalid count=0",
-            caller_label
-        );
+        diag_log!(&app, &caller_label, "spawn_pets invalid count=0");
         return Err("添加数量必须大于 0".into());
     }
     if count > MAX_PETS_PER_ADD {
-        eprintln!(
-            "[TinyTama][Rust][{}] spawn_pets invalid count={}",
-            caller_label, count
+        diag_log!(
+            &app,
+            &caller_label,
+            "spawn_pets invalid count={}",
+            count
         );
         return Err(format!("单次最多添加 {} 个宠物", MAX_PETS_PER_ADD));
     }
@@ -139,18 +195,25 @@ fn spawn_pets(
         )
     });
 
-    eprintln!(
-        "[TinyTama][Rust][{}] spawn_pets geometry scale={} base_position={:?} work_area={:?}",
-        caller_label, scale_factor, base_position, work_area
+    diag_log!(
+        &app,
+        &caller_label,
+        "spawn_pets geometry scale={} base_position={:?} work_area={:?}",
+        scale_factor,
+        base_position,
+        work_area
     );
 
     let mut labels = Vec::with_capacity(count);
 
     for index in 0..count {
         let label = next_pet_label();
-        eprintln!(
-            "[TinyTama][Rust][{}] spawn_pets building label={} index={}",
-            caller_label, label, index
+        diag_log!(
+            &app,
+            &caller_label,
+            "spawn_pets building label={} index={}",
+            label,
+            index
         );
 
         let position = base_position.map(|(base_x, base_y)| {
@@ -197,26 +260,31 @@ fn spawn_pets(
                         images.remove(&label);
                     }
                 }
-                eprintln!(
-                    "[TinyTama][Rust][{}] spawn_pets build failed label={} error={}",
-                    caller_label, label, error
+                diag_log!(
+                    &app,
+                    &caller_label,
+                    "spawn_pets build failed label={} error={}",
+                    label,
+                    error
                 );
                 return Err(format!("创建桌宠窗口失败：{error}"));
             }
         };
 
-        eprintln!(
-            "[TinyTama][Rust][{}] spawn_pets built label={} elapsed_ms={}",
-            caller_label,
+        diag_log!(
+            &app,
+            &caller_label,
+            "spawn_pets built label={} elapsed_ms={}",
             label,
             started.elapsed().as_millis()
         );
         labels.push(created.label().to_string());
     }
 
-    eprintln!(
-        "[TinyTama][Rust][{}] spawn_pets done labels={:?} elapsed_ms={}",
-        caller_label,
+    diag_log!(
+        &app,
+        &caller_label,
+        "spawn_pets done labels={:?} elapsed_ms={}",
         labels,
         started.elapsed().as_millis()
     );
@@ -248,6 +316,11 @@ fn get_pet_image_data(window: WebviewWindow) -> Option<String> {
         .lock()
         .ok()
         .and_then(|images| images.get(window.label()).cloned())
+}
+
+#[tauri::command]
+fn write_diagnostic_log(app: AppHandle, window: WebviewWindow, message: String) {
+    append_log(&app, "frontend", Some(window.label()), &message);
 }
 
 #[tauri::command]
@@ -330,6 +403,7 @@ pub fn run() {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_shadow(true);
             }
+            diag_log!(app.handle(), "main", "app started");
             spawn_initial_pets(app.handle());
             Ok(())
         })
@@ -337,6 +411,7 @@ pub fn run() {
             greet,
             spawn_pets,
             get_pet_image_data,
+            write_diagnostic_log,
             close_pet,
             pet_count
         ])

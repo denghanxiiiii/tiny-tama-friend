@@ -74,9 +74,16 @@ function formatError(error: unknown): string {
 }
 
 function diagnosticLog(event: string, details: Record<string, unknown> = {}) {
+  const time = new Date().toISOString();
   console.log(`[TinyTama][${appWindow.label}] ${event}`, {
-    time: new Date().toISOString(),
+    time,
     ...details,
+  });
+
+  void invoke("write_diagnostic_log", {
+    message: `${event} ${JSON.stringify({ time, ...details })}`,
+  }).catch(() => {
+    // 日志写入失败不能影响宠物功能。
   });
 }
 
