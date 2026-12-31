@@ -1,6 +1,7 @@
 
 import "./styles.css";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { currentMonitor, getCurrentWindow } from "@tauri-apps/api/window";
 import { LogicalPosition, LogicalSize } from "@tauri-apps/api/dpi";
 
@@ -117,7 +118,9 @@ let scaleHideTimer: number | undefined;
 let isBlinking = false;
 let isDragging = false;
 let isClickAnimating = false;
+let appActive = true;
 let dragMoveUnlisten: (() => void) | null = null;
+let appFocusUnlisten: (() => void) | null = null;
 let idleSwayTimer: number | undefined;
 let idleJumpTimer: number | undefined;
 let idleHeartTimer: number | undefined;
@@ -328,7 +331,7 @@ function animationAllowed() {
   return (
       !reduceMotionMedia.matches &&
       !document.hidden &&
-      document.hasFocus()
+      appActive
   );
 }
 
@@ -440,6 +443,8 @@ function cleanupBeforeExit() {
 
   dragMoveUnlisten?.();
   dragMoveUnlisten = null;
+  appFocusUnlisten?.();
+  appFocusUnlisten = null;
   petEffects?.replaceChildren();
 
   pointerStart = null;
@@ -898,7 +903,7 @@ function triggerPetClick() {
 
 function syncAnimationState() {
   const paused =
-      reduceMotionMedia.matches || document.hidden || !document.hasFocus();
+      reduceMotionMedia.matches || document.hidden || !appActive;
 
   document.body.classList.toggle("animations-paused", paused);
 
@@ -1835,11 +1840,6 @@ document.addEventListener("pointerdown", (event) => {
 
 window.addEventListener("focus", () => {
   void updatePetCount();
-  syncAnimationState();
-});
-
-window.addEventListener("blur", () => {
-  syncAnimationState();
 });
 
 document.addEventListener("visibilitychange", () => {
@@ -1879,6 +1879,27 @@ void appWindow
     .catch((error) => {
       console.error("监听窗口移动失败：", error);
       diagnosticLog("window move listener failed", {
+        error: formatError(error),
+      });
+    });
+
+void listen<boolean>("app-focus-changed", (event) => {
+  const nextActive = event.payload === true;
+  if (appActive === nextActive) return;
+
+  appActive = nextActive;
+  syncAnimationState();
+})
+    .then((unlisten) => {
+      if (appExiting) {
+        unlisten();
+        return;
+      }
+      appFocusUnlisten = unlisten;
+    })
+    .catch((error) => {
+      console.error("监听应用焦点失败：", error);
+      diagnosticLog("app focus listener failed", {
         error: formatError(error),
       });
     });

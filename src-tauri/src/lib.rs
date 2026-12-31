@@ -1,13 +1,13 @@
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 const PET_WINDOW_WIDTH: f64 = 200.0;
 const PET_WINDOW_HEIGHT: f64 = 200.0;
@@ -16,10 +16,56 @@ const PET_IMAGE_COUNT: usize = 16;
 const INITIAL_PETS_ENV: &str = "TINYTAMA_FRIEND_PETS";
 
 static NEXT_PET_ID: AtomicUsize = AtomicUsize::new(2);
+static APP_FOCUS_TOKEN: AtomicU64 = AtomicU64::new(0);
 static CUSTOM_PET_IMAGES: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+static FOCUSED_WINDOWS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 
 fn custom_pet_images() -> &'static Mutex<HashMap<String, String>> {
     CUSTOM_PET_IMAGES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn focused_windows() -> &'static Mutex<HashSet<String>> {
+    FOCUSED_WINDOWS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn queue_app_focus_check(app: AppHandle) {
+    let token = APP_FOCUS_TOKEN.fetch_add(1, Ordering::SeqCst) + 1;
+
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(140));
+
+        if APP_FOCUS_TOKEN.load(Ordering::SeqCst) != token {
+            return;
+        }
+
+        let any_focused = focused_windows()
+            .lock()
+            .map(|focused| !focused.is_empty())
+            .unwrap_or(true);
+
+        if !any_focused {
+            let _ = app.emit("app-focus-changed", false);
+        }
+    });
+}
+
+fn handle_app_focus(window: &tauri::Window, focused: bool) {
+    let label = window.label().to_string();
+
+    if let Ok(mut focused_windows) = focused_windows().lock() {
+        if focused {
+            focused_windows.insert(label);
+        } else {
+            focused_windows.remove(&label);
+        }
+    }
+
+    if focused {
+        APP_FOCUS_TOKEN.fetch_add(1, Ordering::SeqCst);
+        let _ = window.app_handle().emit("app-focus-changed", true);
+    } else {
+        queue_app_focus_check(window.app_handle().clone());
+    }
 }
 
 fn log_file_paths(app: &AppHandle) -> Vec<PathBuf> {
@@ -482,11 +528,31 @@ fn spawn_initial_pets(app: &AppHandle) {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::Focused(focused) => handle_app_focus(window, *focused),
+            tauri::WindowEvent::Destroyed => {
+                let label = window.label().to_string();
+                if let Ok(mut focused) = focused_windows().lock() {
+                    focused.remove(&label);
+                }
+                queue_app_focus_check(window.app_handle().clone());
+            }
+            _ => {}
+        })
         .setup(|app| {
             #[cfg(target_os = "macos")]
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_shadow(true);
             }
+
+            for (label, window) in app.webview_windows() {
+                if window.is_focused().unwrap_or(false) {
+                    if let Ok(mut focused) = focused_windows().lock() {
+                        focused.insert(label);
+                    }
+                }
+            }
+
             diag_log!(app.handle(), "main", "app started");
             spawn_initial_pets(app.handle());
             Ok(())
