@@ -34,6 +34,24 @@ const scaleSlider = document.querySelector<HTMLInputElement>("#scale-slider");
 const scaleResetButton = document.querySelector<HTMLButtonElement>("#scale-reset");
 const closePetButton = document.querySelector<HTMLButtonElement>("#close-pet");
 const toast = document.querySelector<HTMLDivElement>("#toast");
+const petEffects = document.querySelector<HTMLDivElement>("#pet-effects");
+
+const petEffectGlyphs = [
+  { glyph: "❤", color: "#ff2f6d" },
+  { glyph: "★", color: "#ffb000" },
+  { glyph: "✿", color: "#ff4f9a" },
+  { glyph: "♪", color: "#7c4dff" },
+  { glyph: "✦", color: "#ffd000" },
+];
+
+const randomIdleActionNames = [
+  "twist",
+  "look",
+  "look",
+  "hop",
+  "gentle-sway",
+  "gentle-sway",
+];
 
 const PET_BASE_SIZE = 140;
 const PET_MIN_SCALE = 60;
@@ -81,9 +99,14 @@ let petSize = 140;
 let toastTimer: number | undefined;
 let lastPointerX = window.innerWidth / 2;
 let lastPointerY = window.innerHeight / 2;
-let clickTimer: number | undefined;
 let happyTimer: number | undefined;
 let swayTimer: number | undefined;
+let jumpTimer: number | undefined;
+let tiltTimer: number | undefined;
+let clickAnimationTimer: number | undefined;
+let dragEndTimer: number | undefined;
+let dropTimer: number | undefined;
+let suppressClickTimer: number | undefined;
 let pointerStart: { pointerId: number; x: number; y: number } | null = null;
 let suppressClick = false;
 let addInProgress = false;
@@ -92,6 +115,17 @@ let randomBehaviorTimer: number | undefined;
 let blinkTimer: number | undefined;
 let scaleHideTimer: number | undefined;
 let isBlinking = false;
+let isDragging = false;
+let isClickAnimating = false;
+let dragMoveUnlisten: (() => void) | null = null;
+let idleSwayTimer: number | undefined;
+let idleJumpTimer: number | undefined;
+let idleHeartTimer: number | undefined;
+let idleTiltTimer: number | undefined;
+let idleRandomTimer: number | undefined;
+let idleBodyActionTimer: number | undefined;
+let idleBodyAction: string | null = null;
+let lastRandomIdleAction: string | null = null;
 let menuWindowState: {
   x: number;
   y: number;
@@ -290,18 +324,16 @@ function showToast(message: string) {
   }, 2200);
 }
 
-function cancelPendingClick() {
-  if (clickTimer === undefined) return;
-  window.clearTimeout(clickTimer);
-  clickTimer = undefined;
-}
-
 function animationAllowed() {
   return (
       !reduceMotionMedia.matches &&
       !document.hidden &&
       document.hasFocus()
   );
+}
+
+function idleAnimationsAllowed() {
+  return animationAllowed() && !isDragging && !isClickAnimating;
 }
 
 function clearRandomBehavior() {
@@ -324,37 +356,109 @@ function clearBlink(restore = false) {
   }
 }
 
-function cleanupBeforeExit() {
+function clearIdleTimers() {
   clearRandomBehavior();
-  clearBlink();
+
+  if (idleSwayTimer !== undefined) {
+    window.clearTimeout(idleSwayTimer);
+    idleSwayTimer = undefined;
+  }
+  if (idleJumpTimer !== undefined) {
+    window.clearTimeout(idleJumpTimer);
+    idleJumpTimer = undefined;
+  }
+  if (idleHeartTimer !== undefined) {
+    window.clearTimeout(idleHeartTimer);
+    idleHeartTimer = undefined;
+  }
+  if (idleTiltTimer !== undefined) {
+    window.clearTimeout(idleTiltTimer);
+    idleTiltTimer = undefined;
+  }
+  if (idleRandomTimer !== undefined) {
+    window.clearTimeout(idleRandomTimer);
+    idleRandomTimer = undefined;
+  }
+}
+
+function clearIdleActionTimers() {
+  if (swayTimer !== undefined) {
+    window.clearTimeout(swayTimer);
+    swayTimer = undefined;
+  }
+  if (jumpTimer !== undefined) {
+    window.clearTimeout(jumpTimer);
+    jumpTimer = undefined;
+  }
+  if (tiltTimer !== undefined) {
+    window.clearTimeout(tiltTimer);
+    tiltTimer = undefined;
+  }
+  if (idleBodyActionTimer !== undefined) {
+    window.clearTimeout(idleBodyActionTimer);
+    idleBodyActionTimer = undefined;
+  }
+}
+
+function stopIdleAnimations(restoreBlink = true) {
+  clearIdleTimers();
+  clearIdleActionTimers();
+  idleBodyAction = null;
+  petImage?.classList.remove(
+      "blink",
+      "sway",
+      "tilting",
+      "twisting",
+      "gentle-sway"
+  );
+  pet?.classList.remove("jumping", "looking", "hopping");
+  clearBlink(restoreBlink);
+}
+
+function cleanupBeforeExit() {
+  stopIdleAnimations();
+  cancelClickAnimation();
+  cancelDropAnimation();
   hideScaleController();
 
   if (toastTimer !== undefined) {
     window.clearTimeout(toastTimer);
     toastTimer = undefined;
   }
-  if (clickTimer !== undefined) {
-    window.clearTimeout(clickTimer);
-    clickTimer = undefined;
-  }
   if (happyTimer !== undefined) {
     window.clearTimeout(happyTimer);
     happyTimer = undefined;
   }
-  if (swayTimer !== undefined) {
-    window.clearTimeout(swayTimer);
-    swayTimer = undefined;
+  if (dragEndTimer !== undefined) {
+    window.clearTimeout(dragEndTimer);
+    dragEndTimer = undefined;
   }
+  if (suppressClickTimer !== undefined) {
+    window.clearTimeout(suppressClickTimer);
+    suppressClickTimer = undefined;
+  }
+
+  dragMoveUnlisten?.();
+  dragMoveUnlisten = null;
+  petEffects?.replaceChildren();
 
   pointerStart = null;
   suppressClick = false;
-  pet?.classList.remove("happy");
-  petImage?.classList.remove("sway", "blink");
+  isDragging = false;
+  isClickAnimating = false;
+  pet?.classList.remove(
+      "happy",
+      "clicking",
+      "jumping",
+      "dragging",
+      "dropping"
+  );
+  petImage?.classList.remove("sway", "tilting", "blink");
   // 当前 WebView 的事件监听器会在 Tauri 退出时随 WebView 一起销毁。
 }
 
 function triggerBlink() {
-  if (!petImage || isBlinking || !animationAllowed()) return;
+  if (!petImage || isBlinking || !idleAnimationsAllowed()) return;
   if (pet?.classList.contains("happy")) return;
 
   const openSource = petExpressions[currentExpression];
@@ -374,18 +478,68 @@ function triggerBlink() {
 }
 
 function triggerRandomBehavior() {
-  if (!petImage || !animationAllowed()) return;
+  if (!petImage || !idleAnimationsAllowed()) return;
+  triggerBlink();
+}
 
-  const currentSource = petExpressions[currentExpression];
-  const canBlink = Boolean(petBlinkExpressions[currentSource]);
-  const action = canBlink && Math.random() < 0.5 ? "blink" : "sway";
+function scheduleRandomBehavior() {
+  clearRandomBehavior();
+  if (!idleAnimationsAllowed()) return;
 
-  if (action === "blink") {
-    triggerBlink();
-    return;
-  }
+  // 保留原有眨眼节奏：4.5 到 9.5 秒随机一次。
+  const delay = 4500 + Math.random() * 5000;
+  randomBehaviorTimer = window.setTimeout(() => {
+    randomBehaviorTimer = undefined;
+    triggerRandomBehavior();
+    scheduleRandomBehavior();
+  }, delay);
+}
 
-  petImage.classList.remove("blink", "sway");
+function randomBetween(min: number, max: number): number {
+  return min + Math.random() * (max - min);
+}
+
+function spawnPetEffect(
+    glyph: string,
+    color: string,
+    x: number,
+    y: number,
+    size: number,
+    dx: number,
+    dy: number,
+    duration: number
+) {
+  if (!petEffects || reduceMotionMedia.matches) return;
+
+  const effect = document.createElement("span");
+  effect.className = "pet-effect";
+  effect.textContent = glyph;
+  effect.style.left = `${x}px`;
+  effect.style.top = `${y}px`;
+  effect.style.fontSize = `${size}px`;
+  effect.style.color = color;
+  effect.style.setProperty("--dx", `${dx}px`);
+  effect.style.setProperty("--dy", `${dy}px`);
+  effect.style.setProperty("--duration", `${duration}ms`);
+  effect.style.setProperty("--rot", `${randomBetween(-18, 18)}deg`);
+  effect.style.setProperty(
+      "--scale",
+      randomBetween(1.0, 1.3).toFixed(2)
+  );
+
+  petEffects.append(effect);
+
+  const remove = () => effect.remove();
+  effect.addEventListener("animationend", remove, { once: true });
+  effect.addEventListener("animationcancel", remove, { once: true });
+}
+
+function triggerIdleSway() {
+  if (!petImage || !idleAnimationsAllowed() || idleBodyAction) return;
+  if (pet?.classList.contains("happy")) return;
+
+  idleBodyAction = "sway";
+  petImage.classList.remove("sway");
   void petImage.offsetWidth;
   petImage.classList.add("sway");
 
@@ -395,20 +549,351 @@ function triggerRandomBehavior() {
   swayTimer = window.setTimeout(() => {
     swayTimer = undefined;
     petImage?.classList.remove("sway");
+    if (idleBodyAction === "sway") idleBodyAction = null;
   }, 1500);
 }
 
-function scheduleRandomBehavior() {
-  clearRandomBehavior();
-  if (!animationAllowed()) return;
+function scheduleIdleSway() {
+  if (idleSwayTimer !== undefined) {
+    window.clearTimeout(idleSwayTimer);
+    idleSwayTimer = undefined;
+  }
+  if (!idleAnimationsAllowed()) return;
 
-  // 4.5 到 9.5 秒随机一次，避免机械重复。
-  const delay = 4500 + Math.random() * 5000;
-  randomBehaviorTimer = window.setTimeout(() => {
-    randomBehaviorTimer = undefined;
-    triggerRandomBehavior();
-    scheduleRandomBehavior();
-  }, delay);
+  idleSwayTimer = window.setTimeout(() => {
+    idleSwayTimer = undefined;
+    triggerIdleSway();
+    scheduleIdleSway();
+  }, 4000 + Math.random() * 4000);
+}
+
+function triggerIdleJump() {
+  if (!pet || !idleAnimationsAllowed() || idleBodyAction) return;
+  if (pet.classList.contains("happy")) return;
+
+  idleBodyAction = "jump";
+  pet.classList.remove("jumping");
+  void pet.offsetWidth;
+  pet.classList.add("jumping");
+
+  if (jumpTimer !== undefined) {
+    window.clearTimeout(jumpTimer);
+  }
+  jumpTimer = window.setTimeout(() => {
+    jumpTimer = undefined;
+    pet?.classList.remove("jumping");
+    if (idleBodyAction === "jump") idleBodyAction = null;
+  }, 800);
+}
+
+function scheduleIdleJump() {
+  if (idleJumpTimer !== undefined) {
+    window.clearTimeout(idleJumpTimer);
+    idleJumpTimer = undefined;
+  }
+  if (!idleAnimationsAllowed()) return;
+
+  idleJumpTimer = window.setTimeout(() => {
+    idleJumpTimer = undefined;
+    triggerIdleJump();
+    scheduleIdleJump();
+  }, 15000 + Math.random() * 10000);
+}
+
+function triggerIdleHeart() {
+  if (!pet || !idleAnimationsAllowed()) return;
+  if (pet.classList.contains("happy")) return;
+
+  const heart = petEffectGlyphs[0];
+  const rect = pet.getBoundingClientRect();
+  const count = Math.random() < 0.35 ? 2 : 1;
+
+  for (let index = 0; index < count; index += 1) {
+    spawnPetEffect(
+        heart.glyph,
+        heart.color,
+        rect.left + rect.width / 2 +
+            randomBetween(-rect.width * 0.22, rect.width * 0.22),
+        rect.top + rect.height * 0.35 + randomBetween(-8, 8),
+        randomBetween(20, 28),
+        randomBetween(-10, 10),
+        randomBetween(-28, -18),
+        randomBetween(1200, 1700)
+    );
+  }
+}
+
+function scheduleIdleHeart() {
+  if (idleHeartTimer !== undefined) {
+    window.clearTimeout(idleHeartTimer);
+    idleHeartTimer = undefined;
+  }
+  if (!idleAnimationsAllowed()) return;
+
+  idleHeartTimer = window.setTimeout(() => {
+    idleHeartTimer = undefined;
+    triggerIdleHeart();
+    scheduleIdleHeart();
+  }, 15000 + Math.random() * 10000);
+}
+
+function triggerIdleTilt() {
+  if (!petImage || !idleAnimationsAllowed() || idleBodyAction) return;
+  if (pet?.classList.contains("happy")) return;
+
+  idleBodyAction = "tilt";
+  petImage.classList.remove("tilting");
+  void petImage.offsetWidth;
+  petImage.classList.add("tilting");
+
+  if (tiltTimer !== undefined) {
+    window.clearTimeout(tiltTimer);
+  }
+  tiltTimer = window.setTimeout(() => {
+    tiltTimer = undefined;
+    petImage?.classList.remove("tilting");
+    if (idleBodyAction === "tilt") idleBodyAction = null;
+  }, 1300);
+}
+
+function scheduleIdleTilt() {
+  if (idleTiltTimer !== undefined) {
+    window.clearTimeout(idleTiltTimer);
+    idleTiltTimer = undefined;
+  }
+  if (!idleAnimationsAllowed()) return;
+
+  idleTiltTimer = window.setTimeout(() => {
+    idleTiltTimer = undefined;
+    triggerIdleTilt();
+    scheduleIdleTilt();
+  }, 10000 + Math.random() * 8000);
+}
+
+function startIdleBodyAction(
+    action: string,
+    target: HTMLElement | null,
+    className: string,
+    duration: number
+) {
+  if (!target || !idleAnimationsAllowed() || idleBodyAction) return;
+  if (pet?.classList.contains("happy")) return;
+
+  idleBodyAction = action;
+  if (idleBodyActionTimer !== undefined) {
+    window.clearTimeout(idleBodyActionTimer);
+  }
+
+  target.classList.remove(className);
+  void target.offsetWidth;
+  target.classList.add(className);
+
+  idleBodyActionTimer = window.setTimeout(() => {
+    idleBodyActionTimer = undefined;
+    target.classList.remove(className);
+    if (idleBodyAction === action) idleBodyAction = null;
+  }, duration);
+}
+
+function triggerIdleTwist() {
+  startIdleBodyAction("twist", petImage, "twisting", 1000);
+}
+
+function triggerIdleLook() {
+  startIdleBodyAction("look", pet, "looking", 1500);
+}
+
+function triggerIdleHop() {
+  startIdleBodyAction("hop", pet, "hopping", 1000);
+}
+
+function triggerIdleGentleSway() {
+  startIdleBodyAction("gentle-sway", petImage, "gentle-sway", 2200);
+}
+
+function scheduleIdleRandomAction() {
+  if (idleRandomTimer !== undefined) {
+    window.clearTimeout(idleRandomTimer);
+    idleRandomTimer = undefined;
+  }
+  if (!idleAnimationsAllowed()) return;
+
+  idleRandomTimer = window.setTimeout(() => {
+    idleRandomTimer = undefined;
+
+    if (idleAnimationsAllowed() && !idleBodyAction) {
+      const choices = randomIdleActionNames.filter(
+          (action) => action !== lastRandomIdleAction
+      );
+      const action =
+          choices[Math.floor(Math.random() * choices.length)] ??
+          randomIdleActionNames[0];
+      lastRandomIdleAction = action;
+
+      switch (action) {
+        case "twist":
+          triggerIdleTwist();
+          break;
+        case "look":
+          triggerIdleLook();
+          break;
+        case "hop":
+          triggerIdleHop();
+          break;
+        case "gentle-sway":
+          triggerIdleGentleSway();
+          break;
+      }
+    }
+
+    scheduleIdleRandomAction();
+  }, 6000 + Math.random() * 5000);
+}
+
+function scheduleIdleAnimations() {
+  if (!idleAnimationsAllowed()) return;
+
+  scheduleRandomBehavior();
+  scheduleIdleSway();
+  scheduleIdleJump();
+  scheduleIdleHeart();
+  scheduleIdleTilt();
+  scheduleIdleRandomAction();
+}
+
+function cancelClickAnimation() {
+  if (clickAnimationTimer !== undefined) {
+    window.clearTimeout(clickAnimationTimer);
+    clickAnimationTimer = undefined;
+  }
+  isClickAnimating = false;
+  pet?.classList.remove("clicking");
+}
+
+function cancelDropAnimation() {
+  if (dropTimer !== undefined) {
+    window.clearTimeout(dropTimer);
+    dropTimer = undefined;
+  }
+  pet?.classList.remove("dropping");
+}
+
+function resetDragEndTimer() {
+  if (dragEndTimer !== undefined) {
+    window.clearTimeout(dragEndTimer);
+  }
+  dragEndTimer = window.setTimeout(() => {
+    dragEndTimer = undefined;
+    finishDrag();
+  }, 350);
+}
+
+function startDragVisual() {
+  if (!pet) return;
+
+  isDragging = true;
+
+  if (dragEndTimer !== undefined) {
+    window.clearTimeout(dragEndTimer);
+    dragEndTimer = undefined;
+  }
+  if (suppressClickTimer !== undefined) {
+    window.clearTimeout(suppressClickTimer);
+    suppressClickTimer = undefined;
+  }
+  if (happyTimer !== undefined) {
+    window.clearTimeout(happyTimer);
+    happyTimer = undefined;
+  }
+
+  stopIdleAnimations();
+  cancelClickAnimation();
+  cancelDropAnimation();
+  pet.classList.remove("happy", "jumping", "clicking", "dragging", "dropping");
+  void pet.offsetWidth;
+  pet.classList.add("dragging");
+  resetDragEndTimer();
+}
+
+function finishDrag() {
+  if (!isDragging) return;
+
+  isDragging = false;
+  if (dragEndTimer !== undefined) {
+    window.clearTimeout(dragEndTimer);
+    dragEndTimer = undefined;
+  }
+  if (!pet) return;
+
+  pet.classList.remove("dragging");
+  cancelDropAnimation();
+  void pet.offsetWidth;
+  pet.classList.add("dropping");
+
+  if (suppressClickTimer !== undefined) {
+    window.clearTimeout(suppressClickTimer);
+  }
+  suppressClickTimer = window.setTimeout(() => {
+    suppressClickTimer = undefined;
+    suppressClick = false;
+  }, 450);
+
+  dropTimer = window.setTimeout(() => {
+    dropTimer = undefined;
+    pet?.classList.remove("dropping");
+    scheduleIdleAnimations();
+  }, 700);
+}
+
+function triggerPetClick() {
+  if (!pet || reduceMotionMedia.matches || isDragging || appExiting) return;
+
+  isClickAnimating = true;
+  stopIdleAnimations();
+  cancelDropAnimation();
+
+  if (happyTimer !== undefined) {
+    window.clearTimeout(happyTimer);
+    happyTimer = undefined;
+  }
+
+  pet.classList.remove("happy", "clicking", "dropping");
+  void pet.offsetWidth;
+  pet.classList.add("clicking");
+
+  const rect = pet.getBoundingClientRect();
+  const centerX = rect.left + rect.width / 2;
+  const centerY = rect.top + rect.height / 2;
+  const count = 4 + Math.floor(Math.random() * 3);
+
+  for (let index = 0; index < count; index += 1) {
+    const item =
+        petEffectGlyphs[Math.floor(Math.random() * petEffectGlyphs.length)];
+    const angle = Math.random() * Math.PI * 2;
+    const radiusX = rect.width * randomBetween(0.18, 0.38);
+    const radiusY = rect.height * randomBetween(0.12, 0.28);
+
+    spawnPetEffect(
+        item.glyph,
+        item.color,
+        centerX + Math.cos(angle) * radiusX,
+        centerY + Math.sin(angle) * radiusY,
+        randomBetween(24, 34),
+        randomBetween(-20, 20),
+        randomBetween(-30, -14),
+        randomBetween(950, 1400)
+    );
+  }
+
+  if (clickAnimationTimer !== undefined) {
+    window.clearTimeout(clickAnimationTimer);
+  }
+  clickAnimationTimer = window.setTimeout(() => {
+    clickAnimationTimer = undefined;
+    pet?.classList.remove("clicking");
+    isClickAnimating = false;
+    scheduleIdleAnimations();
+  }, 1100);
 }
 
 function syncAnimationState() {
@@ -418,10 +903,9 @@ function syncAnimationState() {
   document.body.classList.toggle("animations-paused", paused);
 
   if (paused) {
-    clearRandomBehavior();
-    clearBlink(true);
+    stopIdleAnimations();
   } else {
-    scheduleRandomBehavior();
+    scheduleIdleAnimations();
   }
 }
 
@@ -771,6 +1255,7 @@ function setExpression(index: number, animate = true) {
   }
 
   if (animate && pet) {
+    stopIdleAnimations();
     pet.classList.remove("happy");
     void pet.offsetWidth;
     pet.classList.add("happy");
@@ -781,6 +1266,7 @@ function setExpression(index: number, animate = true) {
     happyTimer = window.setTimeout(() => {
       happyTimer = undefined;
       pet.classList.remove("happy");
+      scheduleIdleAnimations();
     }, 500);
   }
 }
@@ -981,7 +1467,6 @@ if (pet && petImage) {
     if (event.button !== 0) return;
 
     suppressClick = false;
-    cancelPendingClick();
     pointerStart = {
       pointerId: event.pointerId,
       x: event.clientX,
@@ -1010,7 +1495,7 @@ if (pet && petImage) {
 
     pointerStart = null;
     suppressClick = true;
-    cancelPendingClick();
+    startDragVisual();
 
     try {
       pet.releasePointerCapture(event.pointerId);
@@ -1027,34 +1512,38 @@ if (pet && petImage) {
     if (pointerStart?.pointerId === event.pointerId) {
       pointerStart = null;
     }
+    if (isDragging) {
+      finishDrag();
+    }
   });
 
   pet.addEventListener("pointercancel", () => {
     pointerStart = null;
+    if (isDragging) {
+      finishDrag();
+    }
   });
 
-  // 单次单击延迟切换素材；第二次点击取消，避免双击时误切换。
+  // 单击不再切换素材；立即触发特效，双击时也能看到效果并继续打开菜单。
   pet.addEventListener("click", (event) => {
     if (suppressClick) {
       suppressClick = false;
+      if (suppressClickTimer !== undefined) {
+        window.clearTimeout(suppressClickTimer);
+        suppressClickTimer = undefined;
+      }
       return;
     }
     if (event.detail > 1) {
-      cancelPendingClick();
       return;
     }
 
-    cancelPendingClick();
-    clickTimer = window.setTimeout(() => {
-      clickTimer = undefined;
-      setExpression(currentExpression + 1);
-    }, 220);
+    triggerPetClick();
   });
 
   // 双击打开简洁菜单。
   pet.addEventListener("dblclick", (event) => {
     event.preventDefault();
-    cancelPendingClick();
     diagnosticLog("pet dblclick", {
       clientX: event.clientX,
       clientY: event.clientY,
@@ -1361,7 +1850,38 @@ reduceMotionMedia.addEventListener("change", () => {
   syncAnimationState();
 });
 
+window.addEventListener("pointerup", () => {
+  if (isDragging) {
+    finishDrag();
+  }
+});
+
+window.addEventListener("pointercancel", () => {
+  if (isDragging) {
+    finishDrag();
+  }
+});
+
 syncAnimationState();
+
+void appWindow
+    .onMoved(() => {
+      if (!isDragging) return;
+      resetDragEndTimer();
+    })
+    .then((unlisten) => {
+      if (appExiting) {
+        unlisten();
+        return;
+      }
+      dragMoveUnlisten = unlisten;
+    })
+    .catch((error) => {
+      console.error("监听窗口移动失败：", error);
+      diagnosticLog("window move listener failed", {
+        error: formatError(error),
+      });
+    });
 
 diagnosticLog("window initialized", {
   innerWidth: window.innerWidth,
