@@ -26,6 +26,8 @@
         <span id="pet-count-label" class="pet-count-label" title="当前桌宠数量">1 只</span>
       </div>
 
+      <button id="close-pet" class="close-pet-button" type="button">关闭此桌宠</button>
+
       <div class="add-panel-row">
         <label for="pet-count">数量</label>
         <input id="pet-count" type="number" min="1" max="100" step="1" value="1" inputmode="numeric" />
@@ -34,12 +36,10 @@
 
       <button id="scale-pet" class="scale-pet-button" type="button">调整大小</button>
 
-      <div class="add-panel-label">切换宠物（选择已有图片）</div>
+      <div class="add-panel-label">选择新桌宠图片（双击切换当前桌宠）</div>
       <div id="pet-categories" class="pet-categories" role="tablist" aria-label="图片分类"></div>
       <div id="pet-subcategories" class="pet-categories" role="tablist" aria-label="图片子分类" hidden></div>
       <div id="pet-thumbnails" class="pet-thumbnails"></div>
-
-      <button id="close-pet" class="close-pet-button" type="button">关闭此桌宠</button>
     </div>
 
     <button id="quit-app" class="quit-app-button" type="button">退出应用</button>

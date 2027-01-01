@@ -2051,12 +2051,23 @@ async function openMenuAt(pointerX: number, pointerY: number) {
   lastPointerY = pointerY;
 
   selectedImageIndex = currentExpression;
-  updateThumbnailSelection();
+  const currentGroup = petGroups[currentExpression] ?? "全部";
+  selectedPetGroup = currentGroup;
+  selectedPetCategory = gallerySubcategories[currentGroup]
+      ? petCategories[currentExpression] ?? "全部"
+      : "全部";
+  buildCategoryTabs();
+  buildThumbnails();
   void updatePetCount();
 
   diagnosticLog("openMenuAt panel open start");
   positionPanel(lastPointerX, lastPointerY);
   setPanelOpen(true);
+  window.requestAnimationFrame(() => {
+    if (addPanel?.classList.contains("open")) {
+      positionPanel(lastPointerX, lastPointerY);
+    }
+  });
   diagnosticLog("openMenuAt panel open done");
 
   diagnosticLog("openMenuAt setFocus start");
@@ -2145,6 +2156,7 @@ function buildCategoryTabs() {
       selectedPetCategory = "全部";
       buildCategoryTabs();
       buildThumbnails();
+      repositionOpenPanel();
     });
 
     petCategoryTabs.append(button);
@@ -2184,6 +2196,7 @@ function buildSubcategoryTabs() {
       selectedPetCategory = category;
       buildSubcategoryTabs();
       buildThumbnails();
+      repositionOpenPanel();
     });
 
     petSubcategoryTabs.append(button);
@@ -2209,7 +2222,7 @@ function buildThumbnails() {
     button.type = "button";
     button.className = "pet-thumb";
     button.dataset.index = String(index);
-    button.title = `素材 ${index + 1} · ${category}`;
+    button.title = `素材 ${index + 1} · ${category}（单击选择新桌宠，双击切换当前）`;
     button.setAttribute("aria-label", `素材 ${index + 1} · ${category}`);
 
     const image = document.createElement("img");
@@ -2219,6 +2232,10 @@ function buildThumbnails() {
 
     button.append(image);
     button.addEventListener("click", () => {
+      selectedImageIndex = index;
+      updateThumbnailSelection();
+    });
+    button.addEventListener("dblclick", () => {
       selectedImageIndex = index;
       updateThumbnailSelection();
       setExpression(index);
@@ -2291,6 +2308,12 @@ function positionPanel(pointerX: number, pointerY: number) {
       Math.max(margin, viewportWidth - panelWidth - margin)
   );
   addPanel.style.left = `${left}px`;
+}
+
+function repositionOpenPanel() {
+  if (addPanel?.classList.contains("open")) {
+    positionPanel(lastPointerX, lastPointerY);
+  }
 }
 
 function setPanelOpen(open: boolean) {

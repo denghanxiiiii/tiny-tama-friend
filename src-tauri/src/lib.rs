@@ -384,8 +384,8 @@ fn create_pet_windows(
         );
 
         let position = base_position.map(|(base_x, base_y)| {
-            let mut x = base_x + 32.0 * (index as f64 + 1.0);
-            let mut y = base_y + 32.0 * (index as f64 + 1.0);
+            let mut x = base_x + 160.0 * (index as f64 + 1.0);
+            let mut y = base_y + 160.0 * (index as f64 + 1.0);
 
             if let Some((area_x, area_y, area_width, area_height)) = work_area {
                 let usable_width = (area_width - PET_WINDOW_WIDTH).max(0.0);
