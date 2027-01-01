@@ -400,11 +400,11 @@ const builtInPetImages: PetImageAsset[] = [
     src: `/pet/wish${index + 1}.png`,
     category: "wish",
   })),
-  ...Array.from({ length: 13 }, (_, index) => ({
+  ...Array.from({ length: 18 }, (_, index) => ({
     src: `/pet/wish${index + 7}.png`,
     category: "wish",
   })),
-  ...Array.from({ length: 6 }, (_, index) => ({
+  ...Array.from({ length: 11 }, (_, index) => ({
     src: `/pet/tws${index + 1}.png`,
     category: "tws",
   })),
@@ -413,9 +413,14 @@ const builtInPetImages: PetImageAsset[] = [
     category: "角落生物",
     group: "san-x",
   })),
-  ...Array.from({ length: 4 }, (_, index) => ({
+  ...Array.from({ length: 11 }, (_, index) => ({
     src: `/pet/other${index + 1}.png`,
     category: "其他",
+    group: "san-x",
+  })),
+  ...Array.from({ length: 2 }, (_, index) => ({
+    src: `/pet/rilakkuma${index + 1}.png`,
+    category: "Rilakkuma",
     group: "san-x",
   })),
 ];
