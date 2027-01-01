@@ -18,6 +18,7 @@ const PET_IMAGE_COUNT: usize = 82;
 const INITIAL_PETS_ENV: &str = "TINYTAMA_FRIEND_PETS";
 
 static NEXT_PET_ID: AtomicUsize = AtomicUsize::new(2);
+static NEXT_BACKUP_ID: AtomicU64 = AtomicU64::new(1);
 static APP_FOCUS_TOKEN: AtomicU64 = AtomicU64::new(0);
 static CUSTOM_PET_IMAGES: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
 static FOCUSED_WINDOWS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
@@ -283,7 +284,15 @@ fn pet_window_count(app: &AppHandle) -> usize {
 }
 
 fn next_pet_label() -> String {
-    format!("pet-{}", NEXT_PET_ID.fetch_add(1, Ordering::Relaxed))
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis())
+        .unwrap_or(0);
+    format!(
+        "pet-{}-{}",
+        timestamp,
+        NEXT_PET_ID.fetch_add(1, Ordering::Relaxed)
+    )
 }
 
 fn build_pet_window(
@@ -607,6 +616,161 @@ fn pet_count(app: AppHandle) -> usize {
 }
 
 #[tauri::command]
+fn list_pet_labels(app: AppHandle) -> Vec<String> {
+    let mut labels: Vec<String> = app
+        .webview_windows()
+        .keys()
+        .filter(|label| is_pet_window(label))
+        .cloned()
+        .collect();
+    labels.sort();
+    labels
+}
+
+#[tauri::command]
+fn restore_pet_windows(
+    app: AppHandle,
+    window: WebviewWindow,
+    labels: Vec<String>,
+    image_indices: Vec<usize>,
+) -> Result<Vec<String>, String> {
+    if labels.len() != image_indices.len() {
+        return Err("恢复桌宠参数不匹配".into());
+    }
+
+    let scale_factor = window.scale_factor().unwrap_or(1.0);
+    let base_position = window.outer_position().ok().map(|position| {
+        (
+            position.x as f64 / scale_factor,
+            position.y as f64 / scale_factor,
+        )
+    });
+    let work_area = window.current_monitor().ok().flatten().map(|monitor| {
+        let area = monitor.work_area();
+        let scale = monitor.scale_factor();
+        (
+            area.position.x as f64 / scale,
+            area.position.y as f64 / scale,
+            area.size.width as f64 / scale,
+            area.size.height as f64 / scale,
+        )
+    });
+
+    let mut created = Vec::new();
+    let mut seen = HashSet::new();
+    for (index, label) in labels.iter().enumerate() {
+        if !is_pet_window(label)
+            || !seen.insert(label.clone())
+            || app.get_webview_window(label).is_some()
+        {
+            continue;
+        }
+
+        let position = base_position.map(|(base_x, base_y)| {
+            let mut x = base_x + 160.0 * (index as f64 + 1.0);
+            let mut y = base_y + 160.0 * (index as f64 + 1.0);
+
+            if let Some((area_x, area_y, area_width, area_height)) = work_area {
+                let usable_width = (area_width - PET_WINDOW_WIDTH).max(0.0);
+                let usable_height = (area_height - PET_WINDOW_HEIGHT).max(0.0);
+
+                if usable_width > 0.0 {
+                    x = area_x + (x - area_x).rem_euclid(usable_width);
+                } else {
+                    x = area_x;
+                }
+                if usable_height > 0.0 {
+                    y = area_y + (y - area_y).rem_euclid(usable_height);
+                } else {
+                    y = area_y;
+                }
+            }
+
+            (x, y)
+        });
+
+        build_pet_window(
+            &app,
+            label,
+            image_indices[index] % PET_IMAGE_COUNT,
+            position,
+            false,
+        )
+        .map_err(|error| format!("恢复桌宠窗口失败：{error}"))?;
+        created.push(label.clone());
+    }
+
+    if !created.is_empty() {
+        emit_pet_count(&app);
+    }
+
+    Ok(created)
+}
+
+#[tauri::command]
+fn write_pet_backup(app: AppHandle, snapshot: String) -> Result<String, String> {
+    let parsed: serde_json::Value = serde_json::from_str(&snapshot)
+        .map_err(|error| format!("备份数据无效：{error}"))?;
+    let object = parsed
+        .as_object()
+        .ok_or_else(|| "备份数据必须是 JSON 对象".to_string())?;
+    if !object.get("registry").map(|value| value.is_array()).unwrap_or(false)
+        || !object
+            .get("storage")
+            .map(|value| value.is_object())
+            .unwrap_or(false)
+    {
+        return Err("备份数据缺少 registry 或 storage".into());
+    }
+
+    let backups_dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|error| format!("获取用户数据目录失败：{error}"))?
+        .join("backups");
+    fs::create_dir_all(&backups_dir)
+        .map_err(|error| format!("创建备份目录失败：{error}"))?;
+
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis())
+        .unwrap_or(0);
+    let id = NEXT_BACKUP_ID.fetch_add(1, Ordering::Relaxed);
+    let file_name = format!("pet-backup-{:013}-{:04}.json", millis, id);
+    let final_path = backups_dir.join(&file_name);
+    let temp_path = backups_dir.join(format!(".{file_name}.tmp"));
+
+    fs::write(&temp_path, snapshot.as_bytes())
+        .map_err(|error| format!("写入备份失败：{error}"))?;
+    if let Err(error) = fs::rename(&temp_path, &final_path) {
+        let _ = fs::remove_file(&temp_path);
+        return Err(format!("保存备份失败：{error}"));
+    }
+
+    if let Ok(entries) = fs::read_dir(&backups_dir) {
+        let mut backups: Vec<PathBuf> = entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .map(|name| {
+                        name.starts_with("pet-backup-") && name.ends_with(".json")
+                    })
+                    .unwrap_or(false)
+            })
+            .collect();
+        backups.sort();
+        while backups.len() > 3 {
+            let oldest = backups.remove(0);
+            let _ = fs::remove_file(oldest);
+        }
+    }
+
+    Ok(final_path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
 fn open_emoji_settings(app: AppHandle) -> Result<(), String> {
     if let Some(window) = app.get_webview_window("emoji-settings") {
         let _ = window.show();
@@ -740,6 +904,9 @@ pub fn run() {
             quit_app,
             close_pet,
             pet_count,
+            list_pet_labels,
+            restore_pet_windows,
+            write_pet_backup,
             open_emoji_settings
         ])
         .run(tauri::generate_context!())

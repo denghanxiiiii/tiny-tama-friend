@@ -26,7 +26,7 @@
         <span id="pet-count-label" class="pet-count-label" title="当前桌宠数量">1 只</span>
       </div>
 
-      <button id="close-pet" class="close-pet-button" type="button">关闭此桌宠</button>
+      <button id="close-pet" class="close-pet-button" type="button">隐藏此桌宠</button>
 
       <div class="add-panel-row">
         <label for="pet-count">数量</label>
@@ -35,6 +35,17 @@
       </div>
 
       <button id="scale-pet" class="scale-pet-button" type="button">调整大小</button>
+
+      <div class="pet-list-header">
+        <span>我的桌宠</span>
+        <span id="pet-list-count" class="pet-list-count">1 只</span>
+      </div>
+      <div id="pet-list-filters" class="pet-list-filters" role="tablist" aria-label="桌宠筛选">
+        <button class="pet-list-filter selected" type="button" data-filter="all">全部宠物</button>
+        <button class="pet-list-filter" type="button" data-filter="visible">桌面显示</button>
+        <button class="pet-list-filter" type="button" data-filter="hidden">已隐藏</button>
+      </div>
+      <div id="pet-list" class="pet-list"></div>
 
       <div class="add-panel-label">宠物图片</div>
       <div id="pet-categories" class="pet-categories" role="tablist" aria-label="图片分类"></div>
@@ -50,6 +61,7 @@
     <button id="sleep-pet" class="pet-context-item" type="button">睡觉</button>
     <button id="growth-profile-button" class="pet-context-item" type="button">成长档案</button>
     <button id="emoji-settings-button" class="pet-context-item" type="button">Emoji 特效</button>
+    <button id="delete-pet-button" class="pet-context-item pet-context-danger" type="button">删除宠物</button>
   </section>
 
   <section id="scale-controller" class="scale-controller" aria-label="调整桌宠大小" aria-hidden="true">
@@ -116,6 +128,17 @@
       <div class="update-actions">
         <button id="update-later" class="update-later" type="button">稍后更新</button>
         <button id="update-now" class="update-now" type="button">立即更新</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="delete-modal" class="delete-modal" aria-hidden="true" role="dialog" aria-labelledby="delete-title">
+    <div id="delete-card" class="delete-card">
+      <h2 id="delete-title" class="delete-title">确定要删除我吗？</h2>
+      <p class="delete-message">删除之后，我们就再也见不到了哦……</p>
+      <div class="delete-actions">
+        <button id="delete-cancel" class="delete-cancel" type="button">再想想</button>
+        <button id="delete-confirm" class="delete-confirm" type="button">删除</button>
       </div>
     </div>
   </section>

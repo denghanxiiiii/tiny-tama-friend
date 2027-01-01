@@ -39,6 +39,10 @@ const closePetButton = document.querySelector<HTMLButtonElement>("#close-pet");
 const sleepPetButton = document.querySelector<HTMLButtonElement>("#sleep-pet");
 const growthProfileButton = document.querySelector<HTMLButtonElement>("#growth-profile-button");
 const emojiSettingsButton = document.querySelector<HTMLButtonElement>("#emoji-settings-button");
+const deletePetButton = document.querySelector<HTMLButtonElement>("#delete-pet-button");
+const petList = document.querySelector<HTMLDivElement>("#pet-list");
+const petListCount = document.querySelector<HTMLSpanElement>("#pet-list-count");
+const petListFilterButtons = document.querySelectorAll<HTMLButtonElement>(".pet-list-filter");
 const petContextMenu = document.querySelector<HTMLElement>("#pet-context-menu");
 const growthPanel = document.querySelector<HTMLElement>("#growth-panel");
 const closeGrowthPanelButton = document.querySelector<HTMLButtonElement>("#close-growth-panel");
@@ -63,6 +67,10 @@ const updateProgressFill = document.querySelector<HTMLDivElement>("#update-progr
 const updateStatusLabel = document.querySelector<HTMLParagraphElement>("#update-status");
 const updateLaterButton = document.querySelector<HTMLButtonElement>("#update-later");
 const updateNowButton = document.querySelector<HTMLButtonElement>("#update-now");
+const deleteModal = document.querySelector<HTMLElement>("#delete-modal");
+const deleteCard = document.querySelector<HTMLElement>("#delete-card");
+const deleteCancelButton = document.querySelector<HTMLButtonElement>("#delete-cancel");
+const deleteConfirmButton = document.querySelector<HTMLButtonElement>("#delete-confirm");
 
 const petEffectGlyphs = [
   { glyph: "❤", color: "#ff2f6d" },
@@ -76,6 +84,9 @@ const petEffectGlyphs = [
 
 const defaultPetEmojis = ["🥺", "🤔", "😳", "😴", "😂", "🥰"];
 const emojiSettingsStorageKey = "tinytama.emojiSettings";
+const petRegistryStorageKey = "tinytama.pets.v1";
+const petBackupTimestampKey = "tinytama.lastBackupAt";
+const petBackupIntervalMs = 5 * 60 * 1000;
 const confettiColors = [
   "#ff6f91",
   "#ffb703",
@@ -332,6 +343,23 @@ interface EmojiSettings {
   items: EmojiSettingsItem[];
 }
 
+interface PetRegistryEntry {
+  id: string;
+  label: string;
+  imageIndex: number;
+  hidden: boolean;
+  createdAt: number;
+}
+
+type PetListFilter = "all" | "visible" | "hidden";
+
+interface PetBackupSnapshot {
+  version: number;
+  createdAt: string;
+  registry: PetRegistryEntry[];
+  storage: Record<string, string>;
+}
+
 const randomIdleActionNames = [
   "twist",
   "look",
@@ -448,6 +476,22 @@ let sleepTransitionTimer: number | undefined;
 let growthData: GrowthData = loadGrowthData();
 let lastCompanionTick = 0;
 let companionTickRemainderMs = 0;
+let petRegistry: PetRegistryEntry[] = [];
+let petListFilter: PetListFilter = "all";
+let deleteTargetLabel: string | null = null;
+let deleteInProgress = false;
+let petRegistryInitialized = false;
+let isDeletedMainBootstrap =
+    appWindow.label === "main" &&
+    (() => {
+      const read = readPetRegistry();
+      return (
+        read.exists &&
+        read.valid &&
+        read.entries.length > 0 &&
+        !read.entries.some((entry) => entry.label === "main")
+      );
+    })();
 let dragMoveUnlisten: (() => void) | null = null;
 let petCountUnlisten: (() => void) | null = null;
 let idleSwayTimer: number | undefined;
@@ -485,7 +529,14 @@ function syncWindowHitRegions() {
   if (appExiting) return;
 
   const boxes: Array<[number, number, number, number]> = [];
-  const overlays = [addPanel, petContextMenu, growthPanel, scaleController, updateCard];
+  const overlays = [
+    addPanel,
+    petContextMenu,
+    growthPanel,
+    scaleController,
+    updateCard,
+    deleteCard,
+  ];
 
   for (const element of overlays) {
     if (!element?.classList.contains("open")) continue;
@@ -729,10 +780,520 @@ function growthStorageKey(): string {
   return `tinytama.petGrowth.${appWindow.label}`;
 }
 
-function defaultPetName(): string {
+function createPetId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `pet-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function isPetLabel(label: string): boolean {
+  return label === "main" || label.startsWith("pet-");
+}
+
+function scanPetDataLabels(): string[] {
+  const labels = new Set<string>();
+  const prefixes = [
+    "tinytama.petGrowth.",
+    "tinytama.petScale.",
+    "tinytama.petSleeping.",
+  ];
+
+  for (let index = 0; index < window.localStorage.length; index += 1) {
+    const key = window.localStorage.key(index);
+    if (!key) continue;
+    const prefix = prefixes.find((candidate) => key.startsWith(candidate));
+    if (!prefix) continue;
+    const label = key.slice(prefix.length);
+    if (isPetLabel(label)) labels.add(label);
+  }
+  return [...labels];
+}
+
+function readPetRegistry(): {
+  entries: PetRegistryEntry[];
+  exists: boolean;
+  valid: boolean;
+} {
+  try {
+    const raw = window.localStorage.getItem(petRegistryStorageKey);
+    if (raw === null) {
+      return { entries: [], exists: false, valid: true };
+    }
+
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
+      return { entries: [], exists: true, valid: false };
+    }
+
+    const entries: PetRegistryEntry[] = [];
+    const seenLabels = new Set<string>();
+    const seenIds = new Set<string>();
+    for (const item of parsed) {
+      if (
+        !item ||
+        typeof item !== "object" ||
+        typeof (item as PetRegistryEntry).id !== "string" ||
+        typeof (item as PetRegistryEntry).label !== "string"
+      ) {
+        continue;
+      }
+      const entry = item as PetRegistryEntry;
+      if (!isPetLabel(entry.label) || seenLabels.has(entry.label)) continue;
+      const id = entry.id.trim() || createPetId();
+      if (seenIds.has(id)) continue;
+
+      seenLabels.add(entry.label);
+      seenIds.add(id);
+      entries.push({
+        id,
+        label: entry.label,
+        imageIndex:
+            typeof entry.imageIndex === "number" &&
+            Number.isFinite(entry.imageIndex) &&
+            entry.imageIndex >= 0
+                ? Math.floor(entry.imageIndex)
+                : 0,
+        hidden: entry.hidden === true,
+        createdAt:
+            typeof entry.createdAt === "number" ? entry.createdAt : Date.now(),
+      });
+    }
+
+    return { entries, exists: true, valid: true };
+  } catch {
+    return { entries: [], exists: true, valid: false };
+  }
+}
+
+function loadPetRegistry(): PetRegistryEntry[] {
+  return readPetRegistry().entries;
+}
+
+function refreshPetRegistry(): void {
+  petRegistry = loadPetRegistry();
+}
+
+function savePetRegistry(): void {
+  try {
+    window.localStorage.setItem(
+        petRegistryStorageKey,
+        JSON.stringify(petRegistry)
+    );
+  } catch {
+    // 本地存储不可用时保留当前运行中的数据。
+  }
+}
+
+function getPetNameForLabel(label: string): string {
+  try {
+    const raw = window.localStorage.getItem(`tinytama.petGrowth.${label}`);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<GrowthData>;
+      if (typeof parsed.name === "string" && parsed.name.trim().length > 0) {
+        return parsed.name.trim().slice(0, 20);
+      }
+    }
+  } catch {
+    // 读取失败时使用默认名称。
+  }
+  return defaultPetNameForLabel(label);
+}
+
+function collectPetBackupSnapshot(): PetBackupSnapshot {
+  const storage: Record<string, string> = {};
+  for (let index = 0; index < window.localStorage.length; index += 1) {
+    const key = window.localStorage.key(index);
+    if (!key || !key.startsWith("tinytama.")) continue;
+    const value = window.localStorage.getItem(key);
+    if (value !== null) storage[key] = value;
+  }
+
+  return {
+    version: 1,
+    createdAt: new Date().toISOString(),
+    registry: readPetRegistry().entries,
+    storage,
+  };
+}
+
+function hasPetBackupData(snapshot: PetBackupSnapshot): boolean {
+  if (snapshot.registry.length > 0) return true;
+  return Object.keys(snapshot.storage).some(
+      (key) =>
+          key.startsWith("tinytama.petGrowth.") ||
+          key.startsWith("tinytama.petScale.") ||
+          key.startsWith("tinytama.petSleeping.")
+  );
+}
+
+async function backupPetData(
+    options: { force?: boolean } = {}
+): Promise<void> {
+  const { force = false } = options;
+  saveGrowthData();
+  if (!force) {
+    const lastBackupAt = Number(
+        window.localStorage.getItem(petBackupTimestampKey) ?? "0"
+    );
+    if (Date.now() - lastBackupAt < petBackupIntervalMs) return;
+  }
+
+  const snapshot = collectPetBackupSnapshot();
+  if (!hasPetBackupData(snapshot)) return;
+
+  try {
+    window.localStorage.setItem(petBackupTimestampKey, String(Date.now()));
+  } catch {
+    // 时间戳写入失败不影响备份尝试。
+  }
+
+  try {
+    await invoke("write_pet_backup", {
+      snapshot: JSON.stringify(snapshot),
+    });
+  } catch (error) {
+    diagnosticLog("pet backup failed", {
+      error: formatError(error),
+    });
+  }
+}
+
+function startPetBackupTimer() {
+  window.setInterval(() => {
+    void backupPetData();
+  }, 60000);
+}
+
+function registerPetLabels(labels: string[], imageIndex: number) {
+  refreshPetRegistry();
+  for (const label of labels) {
+    if (petRegistry.some((entry) => entry.label === label)) continue;
+    petRegistry.push({
+      id: createPetId(),
+      label,
+      imageIndex,
+      hidden: false,
+      createdAt: Date.now(),
+    });
+  }
+  savePetRegistry();
+  renderPetList();
+}
+
+function persistCurrentPetImage() {
+  if (appWindow.label === "main" && !petRegistryInitialized) return;
+
+  refreshPetRegistry();
+  const entry = petRegistry.find((item) => item.label === appWindow.label);
+  if (!entry) return;
+  if (entry.imageIndex === currentExpression) return;
+
+  entry.imageIndex = currentExpression;
+  savePetRegistry();
+}
+
+async function initializePetRegistry() {
+  if (petRegistryInitialized || appWindow.label !== "main") return;
+  petRegistryInitialized = true;
+
+  const read = readPetRegistry();
+  const labelsFromWindows = await invoke<string[]>("list_pet_labels").catch(
+      () => [appWindow.label]
+  );
+  const labels = new Set<string>([
+    ...labelsFromWindows,
+    ...scanPetDataLabels(),
+    appWindow.label,
+  ]);
+
+  const mainWasDeleted =
+      read.exists &&
+      read.valid &&
+      read.entries.length > 0 &&
+      !read.entries.some((entry) => entry.label === "main");
+  const missingLabels = [...labels].filter(
+      (label) =>
+          !(mainWasDeleted && label === "main") &&
+          !read.entries.some((entry) => entry.label === label)
+  );
+  if (!read.exists || !read.valid || missingLabels.length > 0) {
+    await backupPetData({ force: true });
+  }
+
+  petRegistry = read.valid ? read.entries : [];
+  for (const label of labels) {
+    if (mainWasDeleted && label === "main") continue;
+    if (petRegistry.some((entry) => entry.label === label)) continue;
+    petRegistry.push({
+      id: createPetId(),
+      label,
+      imageIndex: label === appWindow.label ? currentExpression : 0,
+      hidden: false,
+      createdAt: Date.now(),
+    });
+  }
+
+  if (!mainWasDeleted && !petRegistry.some((entry) => entry.label === "main")) {
+    petRegistry.unshift({
+      id: createPetId(),
+      label: "main",
+      imageIndex: currentExpression,
+      hidden: false,
+      createdAt: Date.now(),
+    });
+  }
+
+  const mainEntry = petRegistry.find((entry) => entry.label === "main");
+  const visibleOtherCount = petRegistry.filter(
+      (entry) => entry.label !== "main" && !entry.hidden
+  ).length;
+  if (mainEntry?.hidden && visibleOtherCount === 0) {
+    mainEntry.hidden = false;
+  }
+
+  savePetRegistry();
+  renderPetList();
+
+  if (mainEntry && mainEntry.imageIndex !== currentExpression) {
+    setExpression(mainEntry.imageIndex, false);
+  }
+
+  if (visibleOtherCount > 0) {
+    const restoreEntries = petRegistry.filter(
+        (entry) => entry.label !== "main" && !entry.hidden
+    );
+    try {
+      await invoke("restore_pet_windows", {
+        labels: restoreEntries.map((entry) => entry.label),
+        imageIndices: restoreEntries.map((entry) => entry.imageIndex),
+      });
+    } catch (error) {
+      diagnosticLog("restore pet windows failed", {
+        error: formatError(error),
+      });
+    }
+  }
+
+  if (mainEntry?.hidden || mainWasDeleted) {
+    const currentLabels = await invoke<string[]>("list_pet_labels").catch(
+        () => labelsFromWindows
+    );
+    const hasVisibleOther = currentLabels.some(
+        (label) =>
+            label !== "main" &&
+            petRegistry.some((entry) => entry.label === label && !entry.hidden)
+    );
+    if (hasVisibleOther) {
+      await backupPetData({ force: true });
+      await invoke("close_pet").catch((error) => {
+        diagnosticLog("close hidden main failed", {
+          error: formatError(error),
+        });
+      });
+      return;
+    }
+
+    if (mainWasDeleted) {
+      petRegistry.unshift({
+        id: createPetId(),
+        label: "main",
+        imageIndex: currentExpression,
+        hidden: false,
+        createdAt: Date.now(),
+      });
+      isDeletedMainBootstrap = false;
+    } else if (mainEntry) {
+      mainEntry.hidden = false;
+    }
+    savePetRegistry();
+    renderPetList();
+  }
+
+  await backupPetData({ force: true });
+}
+
+function renderPetList() {
+  if (!petList) return;
+
+  refreshPetRegistry();
+  for (const button of petListFilterButtons) {
+    const filter = button.dataset.filter as PetListFilter | undefined;
+    button.classList.toggle("selected", filter === petListFilter);
+  }
+
+  if (petListCount) {
+    petListCount.textContent = `${petRegistry.length} 只`;
+  }
+
+  petList.replaceChildren();
+  const visibleEntries = petRegistry.filter((entry) => {
+    if (petListFilter === "visible") return !entry.hidden;
+    if (petListFilter === "hidden") return entry.hidden;
+    return true;
+  });
+
+  if (visibleEntries.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "pet-list-empty";
+    empty.textContent =
+        petListFilter === "hidden" ? "暂无隐藏宠物" : "暂无桌宠";
+    petList.append(empty);
+    return;
+  }
+
+  for (const entry of visibleEntries) {
+    const item = document.createElement("div");
+    item.className = `pet-list-item${entry.label === appWindow.label ? " current" : ""}`;
+
+    const info = document.createElement("div");
+    info.className = "pet-list-item-info";
+
+    const name = document.createElement("span");
+    name.className = "pet-list-name";
+    const petName = getPetNameForLabel(entry.label);
+    name.textContent =
+        entry.label === appWindow.label ? `${petName}（当前）` : petName;
+
+    const status = document.createElement("span");
+    status.className = `pet-list-status${entry.hidden ? " hidden" : ""}`;
+    status.textContent = entry.hidden ? "已隐藏" : "显示中";
+
+    info.append(name, status);
+    item.append(info);
+
+    if (entry.hidden) {
+      const restore = document.createElement("button");
+      restore.type = "button";
+      restore.className = "pet-list-restore";
+      restore.textContent = "恢复显示";
+      restore.addEventListener("click", () => {
+        void restoreHiddenPet(entry.id);
+      });
+      item.append(restore);
+    }
+
+    petList.append(item);
+  }
+}
+
+async function restoreHiddenPet(id: string) {
+  refreshPetRegistry();
+  const entry = petRegistry.find((item) => item.id === id);
+  if (!entry || !entry.hidden) return;
+
+  entry.hidden = false;
+  savePetRegistry();
+  renderPetList();
+
+  try {
+    await invoke("restore_pet_windows", {
+      labels: [entry.label],
+      imageIndices: [entry.imageIndex],
+    });
+    void backupPetData({ force: true });
+  } catch (error) {
+    entry.hidden = true;
+    savePetRegistry();
+    renderPetList();
+    showToast(formatError(error));
+  }
+}
+
+async function hideCurrentPet() {
+  if (appExiting) return;
+
+  refreshPetRegistry();
+  const entry = petRegistry.find((item) => item.label === appWindow.label);
+  if (!entry) return;
+
+  const visibleCount = petRegistry.filter((pet) => !pet.hidden).length;
+  if (visibleCount <= 1) {
+    showToast("至少保留一只显示中的桌宠");
+    return;
+  }
+
+  entry.hidden = true;
+  savePetRegistry();
+  renderPetList();
+  await backupPetData({ force: true });
+
+  if (closePetButton) closePetButton.disabled = true;
+  try {
+    await invoke("close_pet");
+  } catch (error) {
+    entry.hidden = false;
+    savePetRegistry();
+    renderPetList();
+    if (closePetButton) closePetButton.disabled = false;
+    showToast(formatError(error));
+  }
+}
+
+function showDeleteConfirm() {
+  if (!deleteModal || !deleteCard) return;
+
+  deleteTargetLabel = appWindow.label;
+  hidePetContextMenu();
+  deleteCard.classList.add("open");
+  deleteModal.classList.add("open");
+  deleteModal.setAttribute("aria-hidden", "false");
+  syncWindowHitRegions();
+}
+
+function hideDeleteConfirm() {
+  deleteCard?.classList.remove("open");
+  deleteModal?.classList.remove("open");
+  deleteModal?.setAttribute("aria-hidden", "true");
+  syncWindowHitRegions();
+}
+
+async function deleteCurrentPet() {
+  const targetLabel = deleteTargetLabel ?? appWindow.label;
+  refreshPetRegistry();
+  const entry = petRegistry.find((item) => item.id === targetLabel || item.label === targetLabel);
+  if (!entry) return;
+
+  const visibleCount = petRegistry.filter((pet) => !pet.hidden).length;
+  if (visibleCount <= 1) {
+    showToast("至少保留一只显示中的桌宠");
+    return;
+  }
+
+  await backupPetData({ force: true });
+
+  petRegistry = petRegistry.filter((item) => item.id !== entry.id);
+  savePetRegistry();
+  try {
+    window.localStorage.removeItem(`tinytama.petGrowth.${entry.label}`);
+    window.localStorage.removeItem(`tinytama.petScale.${entry.label}`);
+    window.localStorage.removeItem(`tinytama.petSleeping.${entry.label}`);
+  } catch {
+    // 删除单个档案时忽略本地存储清理失败。
+  }
+
+  renderPetList();
+  await backupPetData({ force: true });
+
+  if (appWindow.label === entry.label) {
+    try {
+      await invoke("close_pet");
+    } catch (error) {
+      showToast(formatError(error));
+    }
+  }
+}
+
+function defaultPetNameForLabel(label: string): string {
   const suffix =
-      appWindow.label === "main" ? "" : ` ${appWindow.label.replace(/^pet-/, "")}`;
+      label === "main"
+          ? ""
+          : ` ${label.replace(/^pet-/, "").split("-").pop() ?? ""}`;
   return `小团子${suffix}`;
+}
+
+function defaultPetName(): string {
+  return defaultPetNameForLabel(appWindow.label);
 }
 
 function localDateKey(date = new Date()): string {
@@ -840,6 +1401,7 @@ function loadGrowthData(): GrowthData {
 }
 
 function saveGrowthData() {
+  if (isDeletedMainBootstrap) return;
   try {
     window.localStorage.setItem(growthStorageKey(), JSON.stringify(growthData));
   } catch {
@@ -943,6 +1505,7 @@ function renderGrowthMilestones() {
 }
 
 function startCompanionTimer() {
+  if (isDeletedMainBootstrap) return;
   lastCompanionTick = performance.now();
   window.setInterval(() => {
     if (appExiting) return;
@@ -2318,6 +2881,7 @@ async function openMenuAt(pointerX: number, pointerY: number) {
       : "全部";
   buildCategoryTabs();
   buildThumbnails();
+  renderPetList();
   void updatePetCount();
 
   diagnosticLog("openMenuAt panel open start");
@@ -2379,6 +2943,8 @@ function setExpression(index: number, animate = true) {
       scheduleIdleAnimations();
     }, 500);
   }
+
+  persistCurrentPetImage();
 }
 
 function updateThumbnailSelection() {
@@ -2608,7 +3174,7 @@ async function updatePetCount() {
     }
     if (closePetButton) {
       closePetButton.disabled = count <= 1;
-      closePetButton.title = count <= 1 ? "至少保留一个桌宠" : "关闭此桌宠";
+      closePetButton.title = count <= 1 ? "至少保留一只显示中的桌宠" : "隐藏此桌宠";
     }
   } catch (error) {
     console.error("获取桌宠数量失败：", error);
@@ -2845,6 +3411,42 @@ emojiSettingsButton?.addEventListener("click", () => {
   void openEmojiSettings();
 });
 
+deletePetButton?.addEventListener("click", () => {
+  showDeleteConfirm();
+});
+
+deleteCancelButton?.addEventListener("click", () => {
+  hideDeleteConfirm();
+});
+
+deleteConfirmButton?.addEventListener("click", () => {
+  if (deleteInProgress) return;
+  deleteInProgress = true;
+  hideDeleteConfirm();
+  void deleteCurrentPet().finally(() => {
+    deleteInProgress = false;
+  });
+});
+
+for (const button of petListFilterButtons) {
+  button.addEventListener("click", () => {
+    const filter = button.dataset.filter as PetListFilter | undefined;
+    if (!filter) return;
+    petListFilter = filter;
+    renderPetList();
+  });
+}
+
+window.addEventListener("storage", (event) => {
+  if (
+    event.key === petRegistryStorageKey ||
+    (event.key !== null && event.key.startsWith("tinytama.petGrowth."))
+  ) {
+    refreshPetRegistry();
+    renderPetList();
+  }
+});
+
 closeGrowthPanelButton?.addEventListener("click", () => {
   hideGrowthPanel();
 });
@@ -2867,6 +3469,8 @@ growthNameInput?.addEventListener("change", () => {
   addGrowthRecord(`改名为「${nextName}」`);
   saveGrowthData();
   updateGrowthProfileUI();
+  renderPetList();
+  void backupPetData({ force: true });
 });
 
 addPetsButton?.addEventListener("click", async () => {
@@ -2928,6 +3532,10 @@ addPetsButton?.addEventListener("click", async () => {
       source: "add-button",
       labels,
     });
+    registerPetLabels(labels, isCustomImage ? 0 : selectedImageIndex);
+    window.setTimeout(() => {
+      void backupPetData({ force: true });
+    }, 1500);
     showToast(`已添加 ${labels.length} 个桌宠`);
     setPanelOpen(false);
     diagnosticLog("updatePetCount scheduled", { source: "add-button" });
@@ -2953,24 +3561,9 @@ addPetsButton?.addEventListener("click", async () => {
   }
 });
 
-closePetButton?.addEventListener("click", async () => {
+closePetButton?.addEventListener("click", () => {
   if (closePetButton.disabled) return;
-
-  closePetButton.disabled = true;
-
-  try {
-    await invoke("close_pet");
-    try {
-      window.localStorage.removeItem(scaleStorageKey());
-      window.localStorage.removeItem(sleepStorageKey());
-      window.localStorage.removeItem(growthStorageKey());
-    } catch {
-      // 窗口销毁前清理失败不影响关闭流程。
-    }
-  } catch (error) {
-    showToast(formatError(error));
-    await updatePetCount();
-  }
+  void hideCurrentPet();
 });
 
 quitAppButton?.addEventListener("click", async () => {
@@ -3118,6 +3711,13 @@ saveGrowthData();
 startCompanionTimer();
 window.addEventListener("beforeunload", () => saveGrowthData());
 
+refreshPetRegistry();
+renderPetList();
+startPetBackupTimer();
+if (appWindow.label === "main") {
+  void initializePetRegistry();
+}
+
 syncAnimationState();
 
 if (import.meta.env.PROD && appWindow.label === "main") {
@@ -3155,7 +3755,7 @@ void listen<number>("pet-count-changed", (event) => {
   if (closePetButton) {
     closePetButton.disabled = event.payload <= 1;
     closePetButton.title =
-        event.payload <= 1 ? "至少保留一个桌宠" : "关闭此桌宠";
+        event.payload <= 1 ? "至少保留一只显示中的桌宠" : "隐藏此桌宠";
   }
 })
     .then((unlisten) => {
