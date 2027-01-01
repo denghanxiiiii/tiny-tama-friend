@@ -295,7 +295,7 @@ const builtInPetImages: PetImageAsset[] = [
     src: `/pet/chair${index + 1}.png`,
     category: "椅子",
   })),
-  ...Array.from({ length: 4 }, (_, index) => ({
+  ...Array.from({ length: 10 }, (_, index) => ({
     src: `/pet/chair${index + 7}.png`,
     category: "椅子",
   })),
@@ -303,7 +303,7 @@ const builtInPetImages: PetImageAsset[] = [
     src: `/pet/wish${index + 1}.png`,
     category: "wish",
   })),
-  ...Array.from({ length: 6 }, (_, index) => ({
+  ...Array.from({ length: 13 }, (_, index) => ({
     src: `/pet/wish${index + 7}.png`,
     category: "wish",
   })),
