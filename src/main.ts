@@ -4,6 +4,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { LogicalSize } from "@tauri-apps/api/dpi";
+import { relaunch } from "@tauri-apps/plugin-process";
+import { check, type Update } from "@tauri-apps/plugin-updater";
 
 declare global {
   interface Window {
@@ -47,6 +49,15 @@ const growthCompanionshipLabel = document.querySelector<HTMLSpanElement>("#growt
 const growthRecordsList = document.querySelector<HTMLUListElement>("#growth-records");
 const toast = document.querySelector<HTMLDivElement>("#toast");
 const petEffects = document.querySelector<HTMLDivElement>("#pet-effects");
+const updateModal = document.querySelector<HTMLElement>("#update-modal");
+const updateCard = document.querySelector<HTMLElement>("#update-card");
+const updateVersionLabel = document.querySelector<HTMLParagraphElement>("#update-version");
+const updateNotesLabel = document.querySelector<HTMLParagraphElement>("#update-notes");
+const updateProgress = document.querySelector<HTMLDivElement>("#update-progress");
+const updateProgressFill = document.querySelector<HTMLDivElement>("#update-progress-fill");
+const updateStatusLabel = document.querySelector<HTMLParagraphElement>("#update-status");
+const updateLaterButton = document.querySelector<HTMLButtonElement>("#update-later");
+const updateNowButton = document.querySelector<HTMLButtonElement>("#update-now");
 
 const petEffectGlyphs = [
   { glyph: "❤", color: "#ff2f6d" },
@@ -353,6 +364,8 @@ let pointerStart: { pointerId: number; x: number; y: number } | null = null;
 let suppressClick = false;
 let addInProgress = false;
 let appExiting = false;
+let pendingUpdate: Update | null = null;
+let updateInProgress = false;
 let randomBehaviorTimer: number | undefined;
 let blinkTimer: number | undefined;
 let scaleHideTimer: number | undefined;
@@ -401,7 +414,7 @@ function syncWindowHitRegions() {
   if (appExiting) return;
 
   const boxes: Array<[number, number, number, number]> = [];
-  const overlays = [addPanel, petContextMenu, growthPanel, scaleController];
+  const overlays = [addPanel, petContextMenu, growthPanel, scaleController, updateCard];
 
   for (const element of overlays) {
     if (!element?.classList.contains("open")) continue;
@@ -419,6 +432,141 @@ function syncWindowHitRegions() {
       error: formatError(error),
     });
   });
+}
+
+function setUpdateButtonsDisabled(disabled: boolean) {
+  if (updateLaterButton) updateLaterButton.disabled = disabled;
+  if (updateNowButton) updateNowButton.disabled = disabled;
+}
+
+function showUpdateModal(update: Update) {
+  if (!updateModal || !updateCard) return;
+
+  if (updateVersionLabel) {
+    updateVersionLabel.textContent =
+        `当前 ${update.currentVersion} → ${update.version}`;
+  }
+  if (updateNotesLabel) {
+    updateNotesLabel.textContent = update.body?.trim() || "包含常规修复与优化。";
+  }
+  if (updateProgress) updateProgress.hidden = true;
+  if (updateProgressFill) updateProgressFill.style.width = "0%";
+  if (updateStatusLabel) updateStatusLabel.textContent = "";
+
+  setUpdateButtonsDisabled(false);
+  updateCard.classList.add("open");
+  updateModal.classList.add("open");
+  updateModal.setAttribute("aria-hidden", "false");
+  syncWindowHitRegions();
+}
+
+function hideUpdateModal() {
+  updateCard?.classList.remove("open");
+  updateModal?.classList.remove("open");
+  updateModal?.setAttribute("aria-hidden", "true");
+  syncWindowHitRegions();
+}
+
+function discardPendingUpdate() {
+  if (pendingUpdate) {
+    void pendingUpdate.close().catch(() => {
+      // 释放更新资源失败不影响当前应用。
+    });
+    pendingUpdate = null;
+  }
+}
+
+async function installPendingUpdate() {
+  if (!pendingUpdate || updateInProgress) return;
+
+  updateInProgress = true;
+  setUpdateButtonsDisabled(true);
+  if (updateProgress) updateProgress.hidden = false;
+  if (updateProgressFill) updateProgressFill.style.width = "0%";
+  if (updateStatusLabel) updateStatusLabel.textContent = "正在准备更新…";
+
+  let downloadedBytes = 0;
+  let contentLength = 0;
+
+  try {
+    await pendingUpdate.downloadAndInstall(
+        (event) => {
+          if (event.event === "Started") {
+            contentLength = event.data.contentLength ?? 0;
+            if (updateStatusLabel) {
+              updateStatusLabel.textContent = "正在下载更新…";
+            }
+          } else if (event.event === "Progress") {
+            downloadedBytes += event.data.chunkLength;
+            const percent =
+                contentLength > 0
+                    ? Math.min(100, Math.round((downloadedBytes / contentLength) * 100))
+                    : null;
+            if (updateProgressFill) {
+              updateProgressFill.style.width = `${percent ?? 0}%`;
+            }
+            if (updateStatusLabel) {
+              updateStatusLabel.textContent =
+                  percent !== null
+                      ? `正在下载更新… ${percent}%`
+                      : `正在下载更新… ${(downloadedBytes / 1048576).toFixed(1)} MB`;
+            }
+          } else if (event.event === "Finished") {
+            if (updateProgressFill) updateProgressFill.style.width = "100%";
+            if (updateStatusLabel) {
+              updateStatusLabel.textContent = "下载完成，正在安装…";
+            }
+          }
+        },
+        { restartAfterInstall: true }
+    );
+
+    if (isMacOS) {
+      await relaunch();
+    } else if (updateStatusLabel) {
+      updateStatusLabel.textContent = "更新程序已启动，请按提示完成安装。";
+    }
+  } catch (error) {
+    updateInProgress = false;
+    setUpdateButtonsDisabled(false);
+    if (updateStatusLabel) {
+      updateStatusLabel.textContent = `更新失败：${formatError(error)}`;
+    }
+    diagnosticLog("update install failed", {
+      error: formatError(error),
+    });
+  }
+}
+
+async function checkForUpdates() {
+  if (
+    !import.meta.env.PROD ||
+    appWindow.label !== "main" ||
+    appExiting ||
+    pendingUpdate ||
+    updateInProgress
+  ) {
+    return;
+  }
+
+  try {
+    const update = await check();
+    if (!update || appExiting) {
+      if (update) void update.close().catch(() => {});
+      return;
+    }
+
+    pendingUpdate = update;
+    showUpdateModal(update);
+    diagnosticLog("update available", {
+      currentVersion: update.currentVersion,
+      version: update.version,
+    });
+  } catch (error) {
+    diagnosticLog("update check failed", {
+      error: formatError(error),
+    });
+  }
 }
 
 function withTimeout<T>(
@@ -2544,6 +2692,15 @@ quitAppButton?.addEventListener("click", async () => {
   }
 });
 
+updateLaterButton?.addEventListener("click", () => {
+  hideUpdateModal();
+  discardPendingUpdate();
+});
+
+updateNowButton?.addEventListener("click", () => {
+  void installPendingUpdate();
+});
+
 window.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
     if (growthPanel?.classList.contains("open")) {
@@ -2651,6 +2808,12 @@ updateGrowthProfileUI();
 saveGrowthData();
 
 syncAnimationState();
+
+if (import.meta.env.PROD && appWindow.label === "main") {
+  window.setTimeout(() => {
+    void checkForUpdates();
+  }, 1500);
+}
 
 void appWindow
     .onMoved(() => {

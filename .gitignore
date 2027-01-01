@@ -30,6 +30,7 @@ src-tauri/target
 .env
 .env.*
 !.env.example
+*.key
 
 # OS files
 .DS_Store

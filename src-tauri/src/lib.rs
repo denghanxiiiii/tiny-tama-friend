@@ -676,6 +676,8 @@ fn spawn_initial_pets(app: &AppHandle) {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::Focused(focused) => handle_app_focus(window, *focused),
             tauri::WindowEvent::Destroyed => {

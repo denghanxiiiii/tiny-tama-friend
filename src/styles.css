@@ -902,6 +902,135 @@ body {
   white-space: nowrap;
 }
 
+.update-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: 12px;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.18s ease;
+}
+
+.update-modal.open {
+  opacity: 1;
+  visibility: visible;
+}
+
+.update-card {
+  width: min(300px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  box-sizing: border-box;
+  overflow-y: auto;
+  padding: 16px 18px;
+  border: 1px solid #ecd7e2;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.99);
+  box-shadow: 0 12px 32px rgba(80, 45, 65, 0.24);
+  color: #4f3b46;
+  font-family: "Hiragino Maru Gothic ProN", "PingFang SC", sans-serif;
+  font-size: 13px;
+  pointer-events: auto;
+}
+
+.update-title {
+  margin: 0 0 8px;
+  color: #5a3f4d;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.update-version {
+  margin: 0 0 10px;
+  color: #8f7181;
+  font-size: 12px;
+}
+
+.update-notes {
+  max-height: 110px;
+  margin: 0 0 10px;
+  overflow-y: auto;
+  color: #6f4a5d;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.update-progress {
+  height: 8px;
+  margin: 10px 0 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #f4e5ed;
+}
+
+.update-progress[hidden] {
+  display: none;
+}
+
+.update-progress-fill {
+  width: 0%;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #f6a6c4, #e581aa);
+  transition: width 0.15s ease;
+}
+
+.update-status {
+  min-height: 16px;
+  margin: 0 0 10px;
+  color: #8c5f76;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.update-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.update-later,
+.update-now {
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.update-later {
+  border: 1px solid #ecd7e2;
+  background: #fffafd;
+  color: #8c5f76;
+}
+
+.update-now {
+  border: 1px solid #e581aa;
+  background: #f8dce8;
+  color: #a04f75;
+}
+
+.update-later:hover {
+  background: #fff0f7;
+}
+
+.update-now:hover {
+  background: #f3c9dc;
+}
+
+.update-later:disabled,
+.update-now:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
 .toast {
   position: absolute;
   top: 8px;
