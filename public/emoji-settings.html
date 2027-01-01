@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Emoji 特效</title>
+  <style>
+    :root {
+      --cute-font: "Arial Rounded MT Bold", "Yuanti SC", "幼圆", "YouYuan",
+        "Hiragino Maru Gothic ProN", "PingFang SC", "Microsoft YaHei",
+        "Segoe UI", sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      min-height: 100%;
+      margin: 0;
+      background: #fff9fc;
+      color: #4f3b46;
+      font-family: var(--cute-font);
+      font-size: 14px;
+    }
+
+    body {
+      padding: 18px;
+    }
+
+    h1 {
+      margin: 0 0 6px;
+      color: #5a3f4d;
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: 0.5px;
+    }
+
+    .subtitle {
+      margin: 0 0 14px;
+      color: #9a7b8b;
+      font-size: 12px;
+      line-height: 1.5;
+    }
+
+    .panel {
+      padding: 14px;
+      border: 1px solid #f1dce6;
+      border-radius: 16px;
+      background: #ffffff;
+      box-shadow: 0 8px 24px rgba(80, 45, 65, 0.08);
+    }
+
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid #f4e5ed;
+    }
+
+    .toggle-label {
+      color: #6f4a5d;
+      font-weight: 700;
+    }
+
+    button {
+      font-family: inherit;
+      cursor: pointer;
+    }
+
+    .toggle-button {
+      padding: 7px 12px;
+      border: 1px solid #ecd7e2;
+      border-radius: 999px;
+      background: #fffafd;
+      color: #8c5f76;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .toggle-button:hover {
+      background: #fff0f7;
+    }
+
+    .toggle-button.off {
+      border-color: #e8c4d2;
+      background: #f8dce8;
+      color: #a04f75;
+    }
+
+    .emoji-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-height: 340px;
+      margin: 14px 0;
+      overflow-y: auto;
+      padding-right: 2px;
+      scrollbar-width: thin;
+    }
+
+    .emoji-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      border: 1px solid #f4e5ed;
+      border-radius: 12px;
+      background: #fffafd;
+    }
+
+    .emoji-item input[type="checkbox"] {
+      width: 18px;
+      height: 18px;
+      accent-color: #e581aa;
+      cursor: pointer;
+    }
+
+    .emoji-char {
+      min-width: 30px;
+      font-size: 24px;
+      line-height: 1;
+      text-align: center;
+    }
+
+    .emoji-delete {
+      margin-left: auto;
+      padding: 5px 9px;
+      border: 1px solid #f0cfd9;
+      border-radius: 8px;
+      background: #fff6f9;
+      color: #b95b7e;
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .emoji-delete:hover {
+      background: #ffe6ef;
+    }
+
+    .empty-state {
+      padding: 20px 8px;
+      color: #b99aaa;
+      font-size: 12px;
+      text-align: center;
+    }
+
+    .add-row {
+      display: flex;
+      gap: 8px;
+    }
+
+    #emoji-input {
+      flex: 1;
+      min-width: 0;
+      padding: 8px 10px;
+      border: 1px solid #ecd7e2;
+      border-radius: 8px;
+      outline: none;
+      background: #fffafd;
+      color: #4f3b46;
+      font-family: inherit;
+      font-size: 13px;
+    }
+
+    #emoji-input:focus {
+      border-color: #e581aa;
+      box-shadow: 0 0 0 2px rgba(229, 129, 170, 0.14);
+    }
+
+    .add-button {
+      padding: 8px 14px;
+      border: 0;
+      border-radius: 8px;
+      background: #e581aa;
+      color: #ffffff;
+      font-size: 13px;
+      font-weight: 700;
+    }
+
+    .add-button:hover {
+      background: #d56a96;
+    }
+
+    .footer {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 14px;
+    }
+
+    .reset-button,
+    .close-button {
+      padding: 7px 12px;
+      border-radius: 9px;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .reset-button {
+      border: 1px solid #ecd7e2;
+      background: #fffafd;
+      color: #8c5f76;
+    }
+
+    .reset-button:hover {
+      background: #fff0f7;
+    }
+
+    .close-button {
+      border: 0;
+      background: #f7f2f4;
+      color: #6f5a66;
+    }
+
+    .close-button:hover {
+      background: #eee6ea;
+    }
+  </style>
+</head>
+<body>
+  <h1>Emoji 特效</h1>
+  <p class="subtitle">勾选桌宠可随机使用的 Emoji，添加和删除后会自动保存。</p>
+
+  <div class="panel">
+    <div class="toggle-row">
+      <span class="toggle-label">Emoji 特效</span>
+      <button id="effects-toggle" class="toggle-button" type="button">关闭特效</button>
+    </div>
+    <div id="emoji-list" class="emoji-list"></div>
+    <div class="add-row">
+      <input id="emoji-input" type="text" maxlength="16" placeholder="输入新的 Emoji" aria-label="输入新的 Emoji" />
+      <button id="add-emoji" class="add-button" type="button">添加</button>
+    </div>
+  </div>
+
+  <div class="footer">
+    <button id="reset-emojis" class="reset-button" type="button">恢复默认</button>
+    <button id="close-settings" class="close-button" type="button">关闭</button>
+  </div>
+
+  <script>
+    (() => {
+      const STORAGE_KEY = "tinytama.emojiSettings";
+      const DEFAULT_EMOJIS = ["🥺", "🤔", "😳", "😴", "😂", "🥰"];
+      const list = document.getElementById("emoji-list");
+      const toggleButton = document.getElementById("effects-toggle");
+      const input = document.getElementById("emoji-input");
+      const addButton = document.getElementById("add-emoji");
+      const resetButton = document.getElementById("reset-emojis");
+      const closeButton = document.getElementById("close-settings");
+
+      function defaultSettings() {
+        return {
+          effectsEnabled: true,
+          items: DEFAULT_EMOJIS.map((emoji) => ({ emoji, enabled: true })),
+        };
+      }
+
+      function loadSettings() {
+        try {
+          const raw = window.localStorage.getItem(STORAGE_KEY);
+          if (!raw) return defaultSettings();
+          const parsed = JSON.parse(raw);
+          const items = Array.isArray(parsed.items)
+            ? parsed.items
+                .filter((item) => typeof item?.emoji === "string" && item.emoji.trim())
+                .map((item) => ({ emoji: item.emoji, enabled: item.enabled !== false }))
+            : defaultSettings().items;
+          return {
+            effectsEnabled: parsed.effectsEnabled !== false,
+            items,
+          };
+        } catch {
+          return defaultSettings();
+        }
+      }
+
+      let settings = loadSettings();
+
+      function saveSettings() {
+        try {
+          window.localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+        } catch {
+          // 本地存储不可用时仍允许当前窗口内操作。
+        }
+      }
+
+      function render() {
+        toggleButton.textContent = settings.effectsEnabled ? "关闭特效" : "开启特效";
+        toggleButton.classList.toggle("off", !settings.effectsEnabled);
+
+        list.replaceChildren();
+        if (settings.items.length === 0) {
+          const empty = document.createElement("div");
+          empty.className = "empty-state";
+          empty.textContent = "暂无 Emoji，添加一个试试吧。";
+          list.append(empty);
+          return;
+        }
+
+        settings.items.forEach((item, index) => {
+          const row = document.createElement("div");
+          row.className = "emoji-item";
+
+          const checkbox = document.createElement("input");
+          checkbox.type = "checkbox";
+          checkbox.checked = item.enabled;
+          checkbox.setAttribute("aria-label", `启用 ${item.emoji}`);
+          checkbox.addEventListener("change", () => {
+            item.enabled = checkbox.checked;
+            saveSettings();
+          });
+
+          const char = document.createElement("span");
+          char.className = "emoji-char";
+          char.textContent = item.emoji;
+
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.className = "emoji-delete";
+          remove.textContent = "删除";
+          remove.setAttribute("aria-label", `删除 ${item.emoji}`);
+          remove.addEventListener("click", () => {
+            settings.items.splice(index, 1);
+            saveSettings();
+            render();
+          });
+
+          row.append(checkbox, char, remove);
+          list.append(row);
+        });
+      }
+
+      toggleButton.addEventListener("click", () => {
+        settings.effectsEnabled = !settings.effectsEnabled;
+        saveSettings();
+        render();
+      });
+
+      addButton.addEventListener("click", () => {
+        const emoji = input.value.trim();
+        if (!emoji) return;
+        const existing = settings.items.find((item) => item.emoji === emoji);
+        if (existing) {
+          existing.enabled = true;
+        } else {
+          settings.items.push({ emoji, enabled: true });
+        }
+        input.value = "";
+        saveSettings();
+        render();
+      });
+
+      input.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") addButton.click();
+      });
+
+      resetButton.addEventListener("click", () => {
+        settings = defaultSettings();
+        saveSettings();
+        render();
+      });
+
+      closeButton.addEventListener("click", () => {
+        window.close();
+      });
+
+      render();
+    })();
+  </script>
+</body>
+</html>

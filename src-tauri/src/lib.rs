@@ -606,6 +606,29 @@ fn pet_count(app: AppHandle) -> usize {
     pet_window_count(&app)
 }
 
+#[tauri::command]
+fn open_emoji_settings(app: AppHandle) -> Result<(), String> {
+    if let Some(window) = app.get_webview_window("emoji-settings") {
+        let _ = window.show();
+        let _ = window.set_focus();
+        return Ok(());
+    }
+
+    WebviewWindowBuilder::new(
+        &app,
+        "emoji-settings",
+        WebviewUrl::App("emoji-settings.html".into()),
+    )
+    .title("Emoji 特效")
+    .inner_size(380.0, 620.0)
+    .resizable(false)
+    .always_on_top(true)
+    .center()
+    .build()
+    .map(|_| ())
+    .map_err(|error| format!("打开 Emoji 设置失败：{error}"))
+}
+
 fn spawn_initial_pets(app: &AppHandle) {
     let requested_count = match std::env::var(INITIAL_PETS_ENV) {
         Ok(value) => value.trim().parse::<usize>().unwrap_or(1),
@@ -716,7 +739,8 @@ pub fn run() {
             set_window_hit_state,
             quit_app,
             close_pet,
-            pet_count
+            pet_count,
+            open_emoji_settings
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

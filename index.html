@@ -36,7 +36,7 @@
 
       <button id="scale-pet" class="scale-pet-button" type="button">调整大小</button>
 
-      <div class="add-panel-label">选择新桌宠图片（双击切换当前桌宠）</div>
+      <div class="add-panel-label">宠物图片</div>
       <div id="pet-categories" class="pet-categories" role="tablist" aria-label="图片分类"></div>
       <div id="pet-subcategories" class="pet-categories" role="tablist" aria-label="图片子分类" hidden></div>
       <div id="pet-thumbnails" class="pet-thumbnails"></div>
@@ -49,6 +49,7 @@
   <section id="pet-context-menu" class="pet-context-menu" aria-label="宠物快捷操作" aria-hidden="true">
     <button id="sleep-pet" class="pet-context-item" type="button">睡觉</button>
     <button id="growth-profile-button" class="pet-context-item" type="button">成长档案</button>
+    <button id="emoji-settings-button" class="pet-context-item" type="button">Emoji 特效</button>
   </section>
 
   <section id="scale-controller" class="scale-controller" aria-label="调整桌宠大小" aria-hidden="true">
@@ -64,13 +65,17 @@
   <section id="growth-panel" class="growth-panel" aria-label="成长档案" aria-hidden="true">
     <button id="close-growth-panel" class="panel-close" type="button" title="关闭成长档案" aria-label="关闭成长档案">×</button>
     <h2 class="growth-title">成长档案</h2>
+    <div class="growth-row growth-name-row">
+      <label class="growth-label" for="growth-name">名字</label>
+      <input id="growth-name" class="growth-name-input" type="text" maxlength="20" aria-label="桌宠名称" />
+    </div>
     <div class="growth-row">
       <span class="growth-label">年龄</span>
       <span id="growth-age" class="growth-value">刚刚</span>
     </div>
     <div class="growth-row">
-      <span class="growth-label">成长阶段</span>
-      <span id="growth-stage" class="growth-value">幼年期</span>
+      <span class="growth-label">成长等级</span>
+      <span id="growth-stage" class="growth-value">Lv.1 · 初次相遇</span>
     </div>
     <div class="growth-intimacy">
       <div class="growth-row">
@@ -82,9 +87,19 @@
       </div>
     </div>
     <div class="growth-row">
-      <span class="growth-label">陪伴次数</span>
+      <span class="growth-label">陪伴时间</span>
+      <span id="growth-companion-time" class="growth-value">不到 1 分钟</span>
+    </div>
+    <div class="growth-row">
+      <span class="growth-label">互动次数</span>
       <span id="growth-companionship" class="growth-value">0 次</span>
     </div>
+    <div class="growth-row growth-daily-row">
+      <span class="growth-label">今日状态</span>
+      <span id="growth-daily-state" class="growth-value growth-daily-value">今天还没见面</span>
+    </div>
+    <div class="growth-milestones-title">陪伴里程碑</div>
+    <div id="growth-milestones" class="growth-milestones"></div>
     <div class="growth-records-title">成长记录</div>
     <ul id="growth-records" class="growth-records"></ul>
   </section>

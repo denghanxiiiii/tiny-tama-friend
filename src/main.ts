@@ -38,6 +38,7 @@ const scaleResetButton = document.querySelector<HTMLButtonElement>("#scale-reset
 const closePetButton = document.querySelector<HTMLButtonElement>("#close-pet");
 const sleepPetButton = document.querySelector<HTMLButtonElement>("#sleep-pet");
 const growthProfileButton = document.querySelector<HTMLButtonElement>("#growth-profile-button");
+const emojiSettingsButton = document.querySelector<HTMLButtonElement>("#emoji-settings-button");
 const petContextMenu = document.querySelector<HTMLElement>("#pet-context-menu");
 const growthPanel = document.querySelector<HTMLElement>("#growth-panel");
 const closeGrowthPanelButton = document.querySelector<HTMLButtonElement>("#close-growth-panel");
@@ -47,6 +48,10 @@ const growthLevelLabel = document.querySelector<HTMLSpanElement>("#growth-level"
 const growthProgressFill = document.querySelector<HTMLDivElement>("#growth-progress-fill");
 const growthCompanionshipLabel = document.querySelector<HTMLSpanElement>("#growth-companionship");
 const growthRecordsList = document.querySelector<HTMLUListElement>("#growth-records");
+const growthNameInput = document.querySelector<HTMLInputElement>("#growth-name");
+const growthCompanionTimeLabel = document.querySelector<HTMLSpanElement>("#growth-companion-time");
+const growthDailyStateLabel = document.querySelector<HTMLSpanElement>("#growth-daily-state");
+const growthMilestonesContainer = document.querySelector<HTMLDivElement>("#growth-milestones");
 const toast = document.querySelector<HTMLDivElement>("#toast");
 const petEffects = document.querySelector<HTMLDivElement>("#pet-effects");
 const updateModal = document.querySelector<HTMLElement>("#update-modal");
@@ -69,7 +74,8 @@ const petEffectGlyphs = [
   { glyph: "○", color: "#78c7f0" },
 ];
 
-const petEmojis = ["🥺", "🤔", "😳", "😴", "😂", "🥰"];
+const defaultPetEmojis = ["🥺", "🤔", "😳", "😴", "😂", "🥰"];
+const emojiSettingsStorageKey = "tinytama.emojiSettings";
 const confettiColors = [
   "#ff6f91",
   "#ffb703",
@@ -78,8 +84,55 @@ const confettiColors = [
   "#c77dff",
   "#ff8e5b",
 ];
-const growthLevelBase = 5;
 const growthClickCooldownMs = 1500;
+const growthLevelTitles = [
+  "初次相遇",
+  "慢慢熟悉",
+  "成为朋友",
+  "亲密伙伴",
+  "最好的朋友",
+];
+const growthLevelThresholds = [0, 5, 20, 45, 80];
+const growthMilestones = [
+  { key: "time-10m", label: "陪伴 10 分钟", achieved: (data: GrowthData) => data.companionSeconds >= 600 },
+  { key: "time-1h", label: "陪伴 1 小时", achieved: (data: GrowthData) => data.companionSeconds >= 3600 },
+  { key: "time-1d", label: "陪伴 1 天", achieved: (data: GrowthData) => data.companionSeconds >= 86400 },
+  { key: "clicks-10", label: "互动 10 次", achieved: (data: GrowthData) => data.companionship >= 10 },
+  { key: "clicks-50", label: "互动 50 次", achieved: (data: GrowthData) => data.companionship >= 50 },
+];
+
+function defaultEmojiItems(): EmojiSettingsItem[] {
+  return defaultPetEmojis.map((emoji) => ({ emoji, enabled: true }));
+}
+
+function loadEmojiSettings(): EmojiSettings {
+  try {
+    const raw = window.localStorage.getItem(emojiSettingsStorageKey);
+    if (!raw) {
+      return { effectsEnabled: true, items: defaultEmojiItems() };
+    }
+
+    const parsed = JSON.parse(raw) as Partial<EmojiSettings>;
+    const items = Array.isArray(parsed.items)
+        ? parsed.items
+            .filter(
+                (item) =>
+                    typeof item?.emoji === "string" && item.emoji.trim().length > 0
+            )
+            .map((item) => ({
+              emoji: item.emoji,
+              enabled: item.enabled !== false,
+            }))
+        : defaultEmojiItems();
+
+    return {
+      effectsEnabled: parsed.effectsEnabled !== false,
+      items,
+    };
+  } catch {
+    return { effectsEnabled: true, items: defaultEmojiItems() };
+  }
+}
 const clickEffectChance = 0.4;
 const idleIntervalPadding = 2000;
 
@@ -257,10 +310,26 @@ interface GrowthRecord {
 
 interface GrowthData {
   createdAt: number;
+  name: string;
   intimacy: number;
   companionship: number;
+  companionSeconds: number;
+  todaySeconds: number;
+  todayClicks: number;
+  dailyDate: string;
+  milestones: string[];
   records: GrowthRecord[];
   lastClickAt: number;
+}
+
+interface EmojiSettingsItem {
+  emoji: string;
+  enabled: boolean;
+}
+
+interface EmojiSettings {
+  effectsEnabled: boolean;
+  items: EmojiSettingsItem[];
 }
 
 const randomIdleActionNames = [
@@ -377,6 +446,8 @@ let currentPetCount = 1;
 let isSleeping = loadSleepingState();
 let sleepTransitionTimer: number | undefined;
 let growthData: GrowthData = loadGrowthData();
+let lastCompanionTick = 0;
+let companionTickRemainderMs = 0;
 let dragMoveUnlisten: (() => void) | null = null;
 let petCountUnlisten: (() => void) | null = null;
 let idleSwayTimer: number | undefined;
@@ -658,12 +729,31 @@ function growthStorageKey(): string {
   return `tinytama.petGrowth.${appWindow.label}`;
 }
 
+function defaultPetName(): string {
+  const suffix =
+      appWindow.label === "main" ? "" : ` ${appWindow.label.replace(/^pet-/, "")}`;
+  return `小团子${suffix}`;
+}
+
+function localDateKey(date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
 function createDefaultGrowthData(): GrowthData {
   const now = Date.now();
   return {
     createdAt: now,
+    name: defaultPetName(),
     intimacy: 0,
     companionship: 0,
+    companionSeconds: 0,
+    todaySeconds: 0,
+    todayClicks: 0,
+    dailyDate: localDateKey(),
+    milestones: [],
     records: [{ at: now, text: "初次相遇" }],
     lastClickAt: 0,
   };
@@ -677,6 +767,10 @@ function loadGrowthData(): GrowthData {
     const parsed = JSON.parse(raw) as Partial<GrowthData>;
     const createdAt =
         typeof parsed.createdAt === "number" ? parsed.createdAt : Date.now();
+    const name =
+        typeof parsed.name === "string" && parsed.name.trim().length > 0
+            ? parsed.name.trim().slice(0, 20)
+            : defaultPetName();
     const intimacy =
         typeof parsed.intimacy === "number" && Number.isFinite(parsed.intimacy)
             ? Math.max(0, Math.floor(parsed.intimacy))
@@ -686,6 +780,32 @@ function loadGrowthData(): GrowthData {
         Number.isFinite(parsed.companionship)
             ? Math.max(0, Math.floor(parsed.companionship))
             : 0;
+    const companionSeconds =
+        typeof parsed.companionSeconds === "number" &&
+        Number.isFinite(parsed.companionSeconds)
+            ? Math.max(0, Math.floor(parsed.companionSeconds))
+            : 0;
+    const todayKey = localDateKey();
+    const dailyDate =
+        typeof parsed.dailyDate === "string" && parsed.dailyDate.length > 0
+            ? parsed.dailyDate
+            : todayKey;
+    const isToday = dailyDate === todayKey;
+    const todaySeconds =
+        isToday &&
+        typeof parsed.todaySeconds === "number" &&
+        Number.isFinite(parsed.todaySeconds)
+            ? Math.max(0, Math.floor(parsed.todaySeconds))
+            : 0;
+    const todayClicks =
+        isToday &&
+        typeof parsed.todayClicks === "number" &&
+        Number.isFinite(parsed.todayClicks)
+            ? Math.max(0, Math.floor(parsed.todayClicks))
+            : 0;
+    const milestones = Array.isArray(parsed.milestones)
+        ? parsed.milestones.filter((key): key is string => typeof key === "string")
+        : [];
     const records = Array.isArray(parsed.records)
         ? parsed.records
             .filter(
@@ -702,8 +822,14 @@ function loadGrowthData(): GrowthData {
 
     return {
       createdAt,
+      name,
       intimacy,
       companionship,
+      companionSeconds,
+      todaySeconds,
+      todayClicks,
+      dailyDate: isToday ? dailyDate : todayKey,
+      milestones,
       records,
       lastClickAt:
           typeof parsed.lastClickAt === "number" ? parsed.lastClickAt : 0,
@@ -722,22 +848,122 @@ function saveGrowthData() {
 }
 
 function growthLevelForPoints(points: number): number {
-  return Math.floor(Math.sqrt(Math.max(0, points) / growthLevelBase)) + 1;
+  let level = 1;
+  for (let index = 0; index < growthLevelThresholds.length; index += 1) {
+    if (points >= growthLevelThresholds[index]) level = index + 1;
+  }
+  return level;
+}
+
+function growthLevelTitleForPoints(points: number): string {
+  return growthLevelTitles[growthLevelForPoints(points) - 1];
 }
 
 function growthProgressForPoints(points: number): number {
   const level = growthLevelForPoints(points);
-  const current = growthLevelBase * (level - 1) ** 2;
-  const next = growthLevelBase * level ** 2;
-  if (next <= current) return 0;
+  if (level >= growthLevelTitles.length) return 1;
+  const current = growthLevelThresholds[level - 1];
+  const next = growthLevelThresholds[level];
+  if (next <= current) return 1;
   return Math.max(0, Math.min(1, (points - current) / (next - current)));
 }
 
-function growthStageForAge(ageMs: number): string {
-  const days = ageMs / 86400000;
-  if (days < 3) return "幼年期";
-  if (days < 14) return "成长期";
-  return "成年期";
+function resetDailyIfNeeded(): boolean {
+  const today = localDateKey();
+  if (growthData.dailyDate === today) return false;
+  growthData.dailyDate = today;
+  growthData.todaySeconds = 0;
+  growthData.todayClicks = 0;
+  return true;
+}
+
+function formatCompanionTime(seconds: number): string {
+  const totalSeconds = Math.max(0, Math.floor(seconds));
+  if (totalSeconds < 60) return "不到 1 分钟";
+
+  const totalMinutes = Math.floor(totalSeconds / 60);
+  if (totalMinutes < 60) return `${totalMinutes} 分钟`;
+
+  const totalHours = Math.floor(totalMinutes / 60);
+  if (totalHours < 24) return `${totalHours} 小时 ${totalMinutes % 60} 分钟`;
+
+  const days = Math.floor(totalHours / 24);
+  return `${days} 天 ${totalHours % 24} 小时`;
+}
+
+function formatDailyState(): string {
+  if (growthData.todaySeconds <= 0 && growthData.todayClicks <= 0) {
+    return "今天还没见面";
+  }
+
+  const parts: string[] = [];
+  if (growthData.todaySeconds > 0) {
+    const minutes = Math.floor(growthData.todaySeconds / 60);
+    parts.push(minutes < 1 ? "陪伴不到 1 分钟" : `陪伴 ${minutes} 分钟`);
+  }
+  if (growthData.todayClicks > 0) {
+    parts.push(`互动 ${growthData.todayClicks} 次`);
+  }
+  return `今天${parts.join(" · ")}`;
+}
+
+function addGrowthRecord(text: string) {
+  growthData.records.push({ at: Date.now(), text });
+  growthData.records = growthData.records.slice(-20);
+}
+
+function collectNewGrowthMilestones(): boolean {
+  let changed = false;
+  for (const milestone of growthMilestones) {
+    if (
+      !growthData.milestones.includes(milestone.key) &&
+      milestone.achieved(growthData)
+    ) {
+      growthData.milestones.push(milestone.key);
+      addGrowthRecord(`达成里程碑：${milestone.label}`);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+function renderGrowthMilestones() {
+  if (!growthMilestonesContainer) return;
+
+  growthMilestonesContainer.replaceChildren();
+  for (const milestone of growthMilestones) {
+    const achieved =
+        growthData.milestones.includes(milestone.key) ||
+        milestone.achieved(growthData);
+    const chip = document.createElement("span");
+    chip.className = `growth-milestone${achieved ? " achieved" : ""}`;
+    chip.textContent = `${achieved ? "✓ " : "○ "}${milestone.label}`;
+    growthMilestonesContainer.append(chip);
+  }
+}
+
+function startCompanionTimer() {
+  lastCompanionTick = performance.now();
+  window.setInterval(() => {
+    if (appExiting) return;
+
+    const now = performance.now();
+    const elapsedMs = now - lastCompanionTick;
+    lastCompanionTick = now;
+    if (elapsedMs <= 0) return;
+
+    companionTickRemainderMs += elapsedMs;
+    const seconds = Math.floor(companionTickRemainderMs / 1000);
+    if (seconds <= 0) return;
+
+    companionTickRemainderMs -= seconds * 1000;
+    resetDailyIfNeeded();
+    growthData.companionSeconds += seconds;
+    growthData.todaySeconds += seconds;
+    collectNewGrowthMilestones();
+    saveGrowthData();
+    updateGrowthProfileUI();
+  }, 15000);
 }
 
 function formatAge(ageMs: number): string {
@@ -768,21 +994,38 @@ function formatRecordTime(timestamp: number): string {
 }
 
 function updateGrowthProfileUI() {
+  if (resetDailyIfNeeded()) saveGrowthData();
+
   const ageMs = Date.now() - growthData.createdAt;
   const level = growthLevelForPoints(growthData.intimacy);
+  const levelTitle = growthLevelTitleForPoints(growthData.intimacy);
   const progress = growthProgressForPoints(growthData.intimacy);
 
+  if (
+    growthNameInput &&
+    document.activeElement !== growthNameInput
+  ) {
+    growthNameInput.value = growthData.name;
+  }
   if (growthAgeLabel) growthAgeLabel.textContent = formatAge(ageMs);
   if (growthStageLabel) {
-    growthStageLabel.textContent = growthStageForAge(ageMs);
+    growthStageLabel.textContent = `Lv.${level} · ${levelTitle}`;
   }
   if (growthLevelLabel) growthLevelLabel.textContent = `Lv.${level}`;
   if (growthProgressFill) {
     growthProgressFill.style.width = `${Math.round(progress * 100)}%`;
   }
+  if (growthCompanionTimeLabel) {
+    growthCompanionTimeLabel.textContent =
+        formatCompanionTime(growthData.companionSeconds);
+  }
   if (growthCompanionshipLabel) {
     growthCompanionshipLabel.textContent = `${growthData.companionship} 次`;
   }
+  if (growthDailyStateLabel) {
+    growthDailyStateLabel.textContent = formatDailyState();
+  }
+  renderGrowthMilestones();
   if (growthRecordsList) {
     growthRecordsList.replaceChildren();
     for (const record of growthData.records.slice().reverse().slice(0, 20)) {
@@ -853,6 +1096,15 @@ async function openGrowthProfileAt(pointerX: number, pointerY: number) {
   lastPointerX = pointerX;
   lastPointerY = pointerY;
   showGrowthPanel();
+}
+
+async function openEmojiSettings() {
+  hidePetContextMenu();
+  try {
+    await invoke("open_emoji_settings");
+  } catch (error) {
+    showToast(formatError(error));
+  }
 }
 
 function updateScaleControllerUI() {
@@ -1539,10 +1791,18 @@ function scheduleIdleThought() {
 
 function triggerIdleEmoji() {
   if (!pet || !idleAnimationsAllowed() || idleBodyAction) return;
+
+  const settings = loadEmojiSettings();
+  const enabledEmojis = settings.items
+      .filter((item) => item.enabled)
+      .map((item) => item.emoji);
+  if (!settings.effectsEnabled || enabledEmojis.length === 0) return;
+
   holdIdleEffectLock("emoji", 4200);
 
   const rect = pet.getBoundingClientRect();
-  const emoji = petEmojis[Math.floor(Math.random() * petEmojis.length)];
+  const emoji =
+      enabledEmojis[Math.floor(Math.random() * enabledEmojis.length)];
   const side = Math.random() < 0.5 ? 0.18 : 0.82;
 
   spawnPetEffect(
@@ -1908,8 +2168,8 @@ function triggerPetClick() {
   }, 1100);
 }
 
-function playGrowthCelebration(level: number) {
-  showToast(`亲密度升级到 Lv.${level}`);
+function playGrowthCelebration(title: string) {
+  showToast(`亲密度升级为「${title}」`);
   if (!pet || reduceMotionMedia.matches) return;
 
   const rect = pet.getBoundingClientRect();
@@ -1940,24 +2200,24 @@ function recordCompanionClick() {
   const now = Date.now();
   if (now - growthData.lastClickAt < growthClickCooldownMs) return;
 
+  resetDailyIfNeeded();
   growthData.lastClickAt = now;
   const previousLevel = growthLevelForPoints(growthData.intimacy);
   growthData.intimacy += 1;
   growthData.companionship += 1;
+  growthData.todayClicks += 1;
   const nextLevel = growthLevelForPoints(growthData.intimacy);
+  const nextTitle = growthLevelTitles[nextLevel - 1];
 
   if (nextLevel > previousLevel) {
-    growthData.records.push({
-      at: now,
-      text: `等级提升到 Lv.${nextLevel}`,
-    });
-    growthData.records = growthData.records.slice(-20);
-    saveGrowthData();
-    updateGrowthProfileUI();
-    playGrowthCelebration(nextLevel);
-  } else {
-    saveGrowthData();
-    updateGrowthProfileUI();
+    addGrowthRecord(`成长等级提升为「${nextTitle}」`);
+  }
+  collectNewGrowthMilestones();
+  saveGrowthData();
+  updateGrowthProfileUI();
+
+  if (nextLevel > previousLevel) {
+    playGrowthCelebration(nextTitle);
   }
 }
 
@@ -2222,7 +2482,7 @@ function buildThumbnails() {
     button.type = "button";
     button.className = "pet-thumb";
     button.dataset.index = String(index);
-    button.title = `素材 ${index + 1} · ${category}（单击选择新桌宠，双击切换当前）`;
+    button.title = `素材 ${index + 1} · ${category}`;
     button.setAttribute("aria-label", `素材 ${index + 1} · ${category}`);
 
     const image = document.createElement("img");
@@ -2581,8 +2841,32 @@ growthProfileButton?.addEventListener("click", () => {
   void openGrowthProfileAt(lastPointerX, lastPointerY);
 });
 
+emojiSettingsButton?.addEventListener("click", () => {
+  void openEmojiSettings();
+});
+
 closeGrowthPanelButton?.addEventListener("click", () => {
   hideGrowthPanel();
+});
+
+growthNameInput?.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") growthNameInput.blur();
+});
+
+growthNameInput?.addEventListener("change", () => {
+  const nextName = growthNameInput.value.trim().slice(0, 20);
+  if (!nextName) {
+    growthNameInput.value = growthData.name;
+    return;
+  }
+  if (nextName === growthData.name) {
+    growthNameInput.value = nextName;
+    return;
+  }
+  growthData.name = nextName;
+  addGrowthRecord(`改名为「${nextName}」`);
+  saveGrowthData();
+  updateGrowthProfileUI();
 });
 
 addPetsButton?.addEventListener("click", async () => {
@@ -2693,6 +2977,7 @@ quitAppButton?.addEventListener("click", async () => {
   if (appExiting) return;
 
   appExiting = true;
+  saveGrowthData();
   diagnosticLog("quit app click");
 
   if (quitAppButton) {
@@ -2827,8 +3112,11 @@ if (isSleeping) {
   pet?.classList.add("sleeping");
 }
 updateSleepButton();
+collectNewGrowthMilestones();
 updateGrowthProfileUI();
 saveGrowthData();
+startCompanionTimer();
+window.addEventListener("beforeunload", () => saveGrowthData());
 
 syncAnimationState();
 
