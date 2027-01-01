@@ -37,6 +37,8 @@
       <input id="pet-image-input" type="file" accept="image/*" hidden />
 
       <div class="add-panel-label">切换宠物（选择已有图片）</div>
+      <div id="pet-categories" class="pet-categories" role="tablist" aria-label="图片分类"></div>
+      <div id="pet-subcategories" class="pet-categories" role="tablist" aria-label="图片子分类" hidden></div>
       <div id="pet-thumbnails" class="pet-thumbnails"></div>
 
       <button id="close-pet" class="close-pet-button" type="button">关闭此桌宠</button>
@@ -44,6 +46,11 @@
 
     <button id="quit-app" class="quit-app-button" type="button">退出应用</button>
     <button id="close-menu" class="close-menu-button" type="button">关闭此菜单</button>
+  </section>
+
+  <section id="pet-context-menu" class="pet-context-menu" aria-label="宠物快捷操作" aria-hidden="true">
+    <button id="sleep-pet" class="pet-context-item" type="button">睡觉</button>
+    <button id="growth-profile-button" class="pet-context-item" type="button">成长档案</button>
   </section>
 
   <section id="scale-controller" class="scale-controller" aria-label="调整桌宠大小" aria-hidden="true">
@@ -54,6 +61,34 @@
     </div>
     <input id="scale-slider" class="scale-slider" type="range" min="60" max="170" step="1" value="100" aria-label="桌宠缩放比例" />
     <button id="scale-reset" class="scale-reset-button" type="button">重置</button>
+  </section>
+
+  <section id="growth-panel" class="growth-panel" aria-label="成长档案" aria-hidden="true">
+    <button id="close-growth-panel" class="panel-close" type="button" title="关闭成长档案" aria-label="关闭成长档案">×</button>
+    <h2 class="growth-title">成长档案</h2>
+    <div class="growth-row">
+      <span class="growth-label">年龄</span>
+      <span id="growth-age" class="growth-value">刚刚</span>
+    </div>
+    <div class="growth-row">
+      <span class="growth-label">成长阶段</span>
+      <span id="growth-stage" class="growth-value">幼年期</span>
+    </div>
+    <div class="growth-intimacy">
+      <div class="growth-row">
+        <span class="growth-label">亲密度</span>
+        <span id="growth-level" class="growth-value">Lv.1</span>
+      </div>
+      <div class="growth-progress" aria-label="亲密度进度">
+        <div id="growth-progress-fill" class="growth-progress-fill"></div>
+      </div>
+    </div>
+    <div class="growth-row">
+      <span class="growth-label">陪伴次数</span>
+      <span id="growth-companionship" class="growth-value">0 次</span>
+    </div>
+    <div class="growth-records-title">成长记录</div>
+    <ul id="growth-records" class="growth-records"></ul>
   </section>
 
   <div id="toast" class="toast" role="status"></div>

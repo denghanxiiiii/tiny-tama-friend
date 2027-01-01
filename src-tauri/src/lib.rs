@@ -9,16 +9,26 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
-const PET_WINDOW_WIDTH: f64 = 200.0;
-const PET_WINDOW_HEIGHT: f64 = 200.0;
+const PET_WINDOW_WIDTH: f64 = 340.0;
+const PET_WINDOW_HEIGHT: f64 = 340.0;
+const PET_WINDOW_MARGIN: f64 = 100.0;
+const PET_HIT_PADDING: f64 = 6.0;
 const MAX_PETS_PER_ADD: usize = 100;
-const PET_IMAGE_COUNT: usize = 16;
+const PET_IMAGE_COUNT: usize = 69;
 const INITIAL_PETS_ENV: &str = "TINYTAMA_FRIEND_PETS";
 
 static NEXT_PET_ID: AtomicUsize = AtomicUsize::new(2);
 static APP_FOCUS_TOKEN: AtomicU64 = AtomicU64::new(0);
 static CUSTOM_PET_IMAGES: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
 static FOCUSED_WINDOWS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+static LAST_IDLE_SLOT: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
+static WINDOW_HIT_STATES: OnceLock<Mutex<HashMap<String, WindowHitState>>> = OnceLock::new();
+
+#[derive(Clone, Default)]
+struct WindowHitState {
+    boxes: Vec<[f64; 4]>,
+    keep_interactive: bool,
+}
 
 fn custom_pet_images() -> &'static Mutex<HashMap<String, String>> {
     CUSTOM_PET_IMAGES.get_or_init(|| Mutex::new(HashMap::new()))
@@ -26,6 +36,146 @@ fn custom_pet_images() -> &'static Mutex<HashMap<String, String>> {
 
 fn focused_windows() -> &'static Mutex<HashSet<String>> {
     FOCUSED_WINDOWS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn last_idle_slot() -> &'static Mutex<Option<Instant>> {
+    LAST_IDLE_SLOT.get_or_init(|| Mutex::new(None))
+}
+
+fn window_hit_states() -> &'static Mutex<HashMap<String, WindowHitState>> {
+    WINDOW_HIT_STATES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn emit_pet_count(app: &AppHandle) {
+    let _ = app.emit("pet-count-changed", pet_window_count(app));
+}
+
+#[tauri::command]
+fn claim_idle_slot() -> bool {
+    let min_gap = Duration::from_millis(1200);
+    let Ok(mut last) = last_idle_slot().lock() else {
+        return true;
+    };
+    let now = Instant::now();
+
+    let allowed = last
+        .map(|previous| now.duration_since(previous) >= min_gap)
+        .unwrap_or(true);
+
+    if allowed {
+        *last = Some(now);
+    }
+
+    allowed
+}
+
+#[tauri::command]
+fn set_window_hit_state(
+    window: WebviewWindow,
+    boxes: Vec<[f64; 4]>,
+    keep_interactive: bool,
+) {
+    if let Ok(mut states) = window_hit_states().lock() {
+        states.insert(
+            window.label().to_string(),
+            WindowHitState {
+                boxes,
+                keep_interactive,
+            },
+        );
+    }
+}
+
+fn should_ignore_cursor(
+    window: &WebviewWindow,
+    label: &str,
+    cursor_x: f64,
+    cursor_y: f64,
+) -> bool {
+    let Ok(position) = window.outer_position() else {
+        return false;
+    };
+    let Ok(size) = window.inner_size() else {
+        return false;
+    };
+    let Ok(scale) = window.scale_factor() else {
+        return false;
+    };
+
+    let (boxes, keep_interactive) = window_hit_states()
+        .lock()
+        .ok()
+        .and_then(|states| states.get(label).cloned())
+        .map(|state| (state.boxes, state.keep_interactive))
+        .unwrap_or((Vec::new(), false));
+
+    if keep_interactive {
+        return false;
+    }
+
+    let x = (cursor_x - position.x as f64) / scale;
+    let y = (cursor_y - position.y as f64) / scale;
+    let width = size.width as f64 / scale;
+    let height = size.height as f64 / scale;
+
+    let pet_size = (width - PET_WINDOW_MARGIN * 2.0).max(1.0);
+    let pet_hit_size = pet_size + PET_HIT_PADDING * 2.0;
+    let pet_hit_x = (width - pet_size) / 2.0 - PET_HIT_PADDING;
+    let pet_hit_y = (height - pet_size) / 2.0 - PET_HIT_PADDING;
+
+    if x >= pet_hit_x
+        && x <= pet_hit_x + pet_hit_size
+        && y >= pet_hit_y
+        && y <= pet_hit_y + pet_hit_size
+    {
+        return false;
+    }
+
+    let over_overlay = boxes.iter().any(|bounds| {
+        x >= bounds[0]
+            && y >= bounds[1]
+            && x <= bounds[0] + bounds[2]
+            && y <= bounds[1] + bounds[3]
+    });
+
+    !over_overlay
+}
+
+fn start_pet_hit_test_loop(app: AppHandle) {
+    let _ = std::thread::Builder::new()
+        .name("pet-hit-test".into())
+        .spawn(move || {
+            let mut last_ignore: HashMap<String, bool> = HashMap::new();
+
+            loop {
+                if let Ok(cursor) = app.cursor_position() {
+                    let mut seen = HashSet::new();
+
+                    for (label, window) in app.webview_windows() {
+                        if !is_pet_window(&label) {
+                            continue;
+                        }
+
+                        seen.insert(label.clone());
+                        let ignore = should_ignore_cursor(
+                            &window,
+                            &label,
+                            cursor.x,
+                            cursor.y,
+                        );
+
+                        if last_ignore.get(&label).copied() != Some(ignore) {
+                            let _ = window.set_ignore_cursor_events(ignore);
+                            last_ignore.insert(label, ignore);
+                        }
+                    }
+
+                    last_ignore.retain(|label, _| seen.contains(label));
+                }
+
+                std::thread::sleep(Duration::from_millis(16));
+            }
+        });
 }
 
 fn queue_app_focus_check(app: AppHandle) {
@@ -165,10 +315,7 @@ fn build_pet_window(
     // Pass the initial material to the webview before the page starts loading.
     .initialization_script(initialization_script);
 
-    #[cfg(target_os = "windows")]
-    {
-        builder = builder.shadow(false);
-    }
+    builder = builder.shadow(false);
 
     if let Some((x, y)) = position {
         builder = builder.position(x, y);
@@ -309,6 +456,7 @@ fn create_pet_windows(
         started.elapsed().as_millis()
     );
 
+    emit_pet_count(app);
     Ok(labels)
 }
 
@@ -535,16 +683,15 @@ pub fn run() {
                 if let Ok(mut focused) = focused_windows().lock() {
                     focused.remove(&label);
                 }
+                if let Ok(mut states) = window_hit_states().lock() {
+                    states.remove(&label);
+                }
                 queue_app_focus_check(window.app_handle().clone());
+                emit_pet_count(window.app_handle());
             }
             _ => {}
         })
         .setup(|app| {
-            #[cfg(target_os = "macos")]
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.set_shadow(true);
-            }
-
             for (label, window) in app.webview_windows() {
                 if window.is_focused().unwrap_or(false) {
                     if let Ok(mut focused) = focused_windows().lock() {
@@ -555,6 +702,7 @@ pub fn run() {
 
             diag_log!(app.handle(), "main", "app started");
             spawn_initial_pets(app.handle());
+            start_pet_hit_test_loop(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -562,6 +710,8 @@ pub fn run() {
             spawn_pets,
             get_pet_image_data,
             write_diagnostic_log,
+            claim_idle_slot,
+            set_window_hit_state,
             quit_app,
             close_pet,
             pet_count

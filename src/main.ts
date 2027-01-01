@@ -2,8 +2,8 @@
 import "./styles.css";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { currentMonitor, getCurrentWindow } from "@tauri-apps/api/window";
-import { LogicalPosition, LogicalSize } from "@tauri-apps/api/dpi";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { LogicalSize } from "@tauri-apps/api/dpi";
 
 declare global {
   interface Window {
@@ -18,6 +18,8 @@ const pet = document.querySelector<HTMLDivElement>("#pet");
 const petImage = document.querySelector<HTMLImageElement>(".pet-image");
 const addPanel = document.querySelector<HTMLElement>("#add-panel");
 const petThumbnails = document.querySelector<HTMLDivElement>("#pet-thumbnails");
+const petCategoryTabs = document.querySelector<HTMLDivElement>("#pet-categories");
+const petSubcategoryTabs = document.querySelector<HTMLDivElement>("#pet-subcategories");
 const petCountLabel = document.querySelector<HTMLSpanElement>("#pet-count-label");
 const petCountInput = document.querySelector<HTMLInputElement>("#pet-count");
 const addPetsButton = document.querySelector<HTMLButtonElement>("#add-pets");
@@ -34,6 +36,17 @@ const scalePercentLabel = document.querySelector<HTMLSpanElement>("#scale-percen
 const scaleSlider = document.querySelector<HTMLInputElement>("#scale-slider");
 const scaleResetButton = document.querySelector<HTMLButtonElement>("#scale-reset");
 const closePetButton = document.querySelector<HTMLButtonElement>("#close-pet");
+const sleepPetButton = document.querySelector<HTMLButtonElement>("#sleep-pet");
+const growthProfileButton = document.querySelector<HTMLButtonElement>("#growth-profile-button");
+const petContextMenu = document.querySelector<HTMLElement>("#pet-context-menu");
+const growthPanel = document.querySelector<HTMLElement>("#growth-panel");
+const closeGrowthPanelButton = document.querySelector<HTMLButtonElement>("#close-growth-panel");
+const growthAgeLabel = document.querySelector<HTMLSpanElement>("#growth-age");
+const growthStageLabel = document.querySelector<HTMLSpanElement>("#growth-stage");
+const growthLevelLabel = document.querySelector<HTMLSpanElement>("#growth-level");
+const growthProgressFill = document.querySelector<HTMLDivElement>("#growth-progress-fill");
+const growthCompanionshipLabel = document.querySelector<HTMLSpanElement>("#growth-companionship");
+const growthRecordsList = document.querySelector<HTMLUListElement>("#growth-records");
 const toast = document.querySelector<HTMLDivElement>("#toast");
 const petEffects = document.querySelector<HTMLDivElement>("#pet-effects");
 
@@ -43,7 +56,203 @@ const petEffectGlyphs = [
   { glyph: "✿", color: "#ff4f9a" },
   { glyph: "♪", color: "#7c4dff" },
   { glyph: "✦", color: "#ffd000" },
+  { glyph: "🌸", color: "#ff6fa5" },
+  { glyph: "○", color: "#78c7f0" },
 ];
+
+const petEmojis = ["🥺", "🤔", "😳", "😴", "😂", "🥰"];
+const confettiColors = [
+  "#ff6f91",
+  "#ffb703",
+  "#8ac926",
+  "#6a7cff",
+  "#c77dff",
+  "#ff8e5b",
+];
+const growthLevelBase = 5;
+const growthClickCooldownMs = 1500;
+const clickEffectChance = 0.4;
+const idleIntervalPadding = 2000;
+
+interface ClickEffectTheme {
+  id: string;
+  glyphs?: string[];
+  color: string;
+  countMin: number;
+  countMax: number;
+  sizeMin: number;
+  sizeMax: number;
+  drift: "up" | "down" | "radial";
+  particles?: "ribbon";
+  confetti?: boolean;
+}
+
+const clickEffectThemes: ClickEffectTheme[] = [
+  {
+    id: "hearts",
+    glyphs: ["❤", "💖", "💗"],
+    color: "#ff2f6d",
+    countMin: 2,
+    countMax: 3,
+    sizeMin: 22,
+    sizeMax: 30,
+    drift: "radial",
+  },
+  {
+    id: "stars",
+    glyphs: ["★", "✦"],
+    color: "#ffb000",
+    countMin: 2,
+    countMax: 3,
+    sizeMin: 20,
+    sizeMax: 28,
+    drift: "radial",
+  },
+  {
+    id: "notes",
+    glyphs: ["♪", "♫", "🎵"],
+    color: "#7c4dff",
+    countMin: 2,
+    countMax: 3,
+    sizeMin: 20,
+    sizeMax: 28,
+    drift: "up",
+  },
+  {
+    id: "petals",
+    glyphs: ["🌸", "🌺", "✿"],
+    color: "#ff6fa5",
+    countMin: 2,
+    countMax: 4,
+    sizeMin: 20,
+    sizeMax: 28,
+    drift: "down",
+  },
+  {
+    id: "butterflies",
+    glyphs: ["🦋"],
+    color: "#9a7bff",
+    countMin: 1,
+    countMax: 2,
+    sizeMin: 28,
+    sizeMax: 36,
+    drift: "up",
+  },
+  {
+    id: "bubbles",
+    glyphs: ["🫧", "○"],
+    color: "#78c7f0",
+    countMin: 2,
+    countMax: 3,
+    sizeMin: 20,
+    sizeMax: 28,
+    drift: "up",
+  },
+  {
+    id: "clouds",
+    glyphs: ["☁️"],
+    color: "#b7d3ee",
+    countMin: 1,
+    countMax: 2,
+    sizeMin: 28,
+    sizeMax: 36,
+    drift: "up",
+  },
+  {
+    id: "rainbow",
+    glyphs: ["🌈"],
+    color: "#ffb703",
+    countMin: 1,
+    countMax: 1,
+    sizeMin: 34,
+    sizeMax: 42,
+    drift: "up",
+  },
+  {
+    id: "moon",
+    glyphs: ["🌙"],
+    color: "#ffd166",
+    countMin: 1,
+    countMax: 2,
+    sizeMin: 28,
+    sizeMax: 34,
+    drift: "up",
+  },
+  {
+    id: "sun",
+    glyphs: ["☀️"],
+    color: "#ffb703",
+    countMin: 1,
+    countMax: 2,
+    sizeMin: 30,
+    sizeMax: 38,
+    drift: "up",
+  },
+  {
+    id: "snowflakes",
+    glyphs: ["❄️"],
+    color: "#8ad7ff",
+    countMin: 2,
+    countMax: 4,
+    sizeMin: 20,
+    sizeMax: 28,
+    drift: "down",
+  },
+  {
+    id: "sparkles",
+    glyphs: ["✨", "💫"],
+    color: "#ffd000",
+    countMin: 2,
+    countMax: 4,
+    sizeMin: 18,
+    sizeMax: 26,
+    drift: "radial",
+  },
+  {
+    id: "confetti",
+    glyphs: ["🎊"],
+    color: "#ff6f91",
+    countMin: 1,
+    countMax: 2,
+    sizeMin: 28,
+    sizeMax: 36,
+    drift: "down",
+    confetti: true,
+  },
+  {
+    id: "flowers",
+    glyphs: ["🌼", "🌻", "🌺"],
+    color: "#ffb703",
+    countMin: 2,
+    countMax: 3,
+    sizeMin: 22,
+    sizeMax: 30,
+    drift: "up",
+  },
+  {
+    id: "ribbons",
+    color: "#ff6f91",
+    countMin: 4,
+    countMax: 6,
+    sizeMin: 0,
+    sizeMax: 0,
+    drift: "down",
+    particles: "ribbon",
+  },
+];
+
+interface GrowthRecord {
+  at: number;
+  text: string;
+}
+
+interface GrowthData {
+  createdAt: number;
+  intimacy: number;
+  companionship: number;
+  records: GrowthRecord[];
+  lastClickAt: number;
+}
 
 const randomIdleActionNames = [
   "twist",
@@ -58,27 +267,59 @@ const PET_BASE_SIZE = 140;
 const PET_MIN_SCALE = 60;
 const PET_MAX_SCALE = 170;
 const PET_SCALE_STEP = 10;
+const PET_WINDOW_MARGIN = 100;
 const PET_MIN_SIZE = Math.round((PET_BASE_SIZE * PET_MIN_SCALE) / 100);
 const PET_MAX_SIZE = Math.round((PET_BASE_SIZE * PET_MAX_SCALE) / 100);
 
-const petExpressions = [
-  "/pet/pet1.png",
-  "/pet/pet2.png",
-  "/pet/pet3.png",
-  "/pet/pet4.png",
-  "/pet/pet5.png",
-  "/pet/pet6.png",
-  "/pet/pet7.png",
-  "/pet/pet8.png",
-  "/pet/pet9.png",
-  "/pet/pet10.png",
-  "/pet/pet11.png",
-  "/pet/pet12.png",
-  "/pet/pet13.png",
-  "/pet/pet14.png",
-  "/pet/pet15.png",
-  "/pet/pet16.png",
+interface PetImageAsset {
+  src: string;
+  category: string;
+  group?: string;
+}
+
+const builtInPetImages: PetImageAsset[] = [
+  ...Array.from({ length: 16 }, (_, index) => ({
+    src: `/pet/pet${index + 1}.png`,
+    category: "enhypen",
+  })),
+  ...Array.from({ length: 6 }, (_, index) => ({
+    src: `/pet/chair${index + 1}.png`,
+    category: "椅子",
+  })),
+  ...Array.from({ length: 4 }, (_, index) => ({
+    src: `/pet/chair${index + 7}.png`,
+    category: "椅子",
+  })),
+  ...Array.from({ length: 6 }, (_, index) => ({
+    src: `/pet/wish${index + 1}.png`,
+    category: "wish",
+  })),
+  ...Array.from({ length: 6 }, (_, index) => ({
+    src: `/pet/wish${index + 7}.png`,
+    category: "wish",
+  })),
+  ...Array.from({ length: 6 }, (_, index) => ({
+    src: `/pet/tws${index + 1}.png`,
+    category: "tws",
+  })),
+  ...Array.from({ length: 21 }, (_, index) => ({
+    src: `/pet/sumikko${index + 1}.png`,
+    category: "角落生物",
+    group: "san-x",
+  })),
+  ...Array.from({ length: 4 }, (_, index) => ({
+    src: `/pet/other${index + 1}.png`,
+    category: "其他",
+    group: "san-x",
+  })),
 ];
+
+const petExpressions = builtInPetImages.map((image) => image.src);
+const petGroups = builtInPetImages.map((image) => image.group ?? image.category);
+const petCategories = builtInPetImages.map((image) => image.category);
+const gallerySubcategories: Record<string, string[]> = {
+  "san-x": ["角落生物", "其他", "Rilakkuma"],
+};
 
 // 只有这些睁眼素材存在对应的闭眼素材；自定义导入图片不会被匹配。
 const petBlinkExpressions: Record<string, string> = {
@@ -96,6 +337,8 @@ let currentExpression =
         ? initialExpression
         : 0;
 let selectedImageIndex = (currentExpression + 1) % petExpressions.length;
+let selectedPetGroup = "全部";
+let selectedPetCategory = "全部";
 let petSize = 140;
 let toastTimer: number | undefined;
 let lastPointerX = window.innerWidth / 2;
@@ -118,24 +361,24 @@ let scaleHideTimer: number | undefined;
 let isBlinking = false;
 let isDragging = false;
 let isClickAnimating = false;
-let appActive = true;
+let recentClickEffectThemes: string[] = [];
+let currentPetCount = 1;
+let isSleeping = loadSleepingState();
+let sleepTransitionTimer: number | undefined;
+let growthData: GrowthData = loadGrowthData();
 let dragMoveUnlisten: (() => void) | null = null;
-let appFocusUnlisten: (() => void) | null = null;
+let petCountUnlisten: (() => void) | null = null;
 let idleSwayTimer: number | undefined;
 let idleJumpTimer: number | undefined;
 let idleHeartTimer: number | undefined;
 let idleTiltTimer: number | undefined;
 let idleRandomTimer: number | undefined;
+let idleThoughtTimer: number | undefined;
+let idleEmojiTimer: number | undefined;
+let idleDecorationTimer: number | undefined;
 let idleBodyActionTimer: number | undefined;
 let idleBodyAction: string | null = null;
 let lastRandomIdleAction: string | null = null;
-let menuWindowState: {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-} | null = null;
-let menuWindowRestore: Promise<void> | null = null;
 const reduceMotionMedia = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 function formatError(error: unknown): string {
@@ -153,6 +396,30 @@ function diagnosticLog(event: string, details: Record<string, unknown> = {}) {
     message: `${event} ${JSON.stringify({ time, ...details })}`,
   }).catch(() => {
     // 日志写入失败不能影响宠物功能。
+  });
+}
+
+function syncWindowHitRegions() {
+  if (appExiting) return;
+
+  const boxes: Array<[number, number, number, number]> = [];
+  const overlays = [addPanel, petContextMenu, growthPanel, scaleController];
+
+  for (const element of overlays) {
+    if (!element?.classList.contains("open")) continue;
+    const rect = element.getBoundingClientRect();
+    if (rect.width > 1 && rect.height > 1) {
+      boxes.push([rect.left, rect.top, rect.width, rect.height]);
+    }
+  }
+
+  void invoke("set_window_hit_state", {
+    boxes,
+    keepInteractive: isDragging,
+  }).catch((error) => {
+    diagnosticLog("window hit state sync failed", {
+      error: formatError(error),
+    });
   });
 }
 
@@ -221,6 +488,227 @@ function savePetScale(percent: number) {
   }
 }
 
+function sleepStorageKey(): string {
+  return `tinytama.petSleeping.${appWindow.label}`;
+}
+
+function loadSleepingState(): boolean {
+  try {
+    return window.localStorage.getItem(sleepStorageKey()) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function saveSleepingState() {
+  try {
+    window.localStorage.setItem(sleepStorageKey(), isSleeping ? "1" : "0");
+  } catch {
+    // 本地存储不可用时忽略睡眠状态保存失败。
+  }
+}
+
+function growthStorageKey(): string {
+  return `tinytama.petGrowth.${appWindow.label}`;
+}
+
+function createDefaultGrowthData(): GrowthData {
+  const now = Date.now();
+  return {
+    createdAt: now,
+    intimacy: 0,
+    companionship: 0,
+    records: [{ at: now, text: "初次相遇" }],
+    lastClickAt: 0,
+  };
+}
+
+function loadGrowthData(): GrowthData {
+  try {
+    const raw = window.localStorage.getItem(growthStorageKey());
+    if (!raw) return createDefaultGrowthData();
+
+    const parsed = JSON.parse(raw) as Partial<GrowthData>;
+    const createdAt =
+        typeof parsed.createdAt === "number" ? parsed.createdAt : Date.now();
+    const intimacy =
+        typeof parsed.intimacy === "number" && Number.isFinite(parsed.intimacy)
+            ? Math.max(0, Math.floor(parsed.intimacy))
+            : 0;
+    const companionship =
+        typeof parsed.companionship === "number" &&
+        Number.isFinite(parsed.companionship)
+            ? Math.max(0, Math.floor(parsed.companionship))
+            : 0;
+    const records = Array.isArray(parsed.records)
+        ? parsed.records
+            .filter(
+                (record): record is GrowthRecord =>
+                    typeof record?.at === "number" &&
+                    typeof record?.text === "string"
+            )
+            .slice(-20)
+        : [];
+
+    if (records.length === 0) {
+      records.push({ at: createdAt, text: "初次相遇" });
+    }
+
+    return {
+      createdAt,
+      intimacy,
+      companionship,
+      records,
+      lastClickAt:
+          typeof parsed.lastClickAt === "number" ? parsed.lastClickAt : 0,
+    };
+  } catch {
+    return createDefaultGrowthData();
+  }
+}
+
+function saveGrowthData() {
+  try {
+    window.localStorage.setItem(growthStorageKey(), JSON.stringify(growthData));
+  } catch {
+    // 本地存储不可用时忽略成长数据保存失败。
+  }
+}
+
+function growthLevelForPoints(points: number): number {
+  return Math.floor(Math.sqrt(Math.max(0, points) / growthLevelBase)) + 1;
+}
+
+function growthProgressForPoints(points: number): number {
+  const level = growthLevelForPoints(points);
+  const current = growthLevelBase * (level - 1) ** 2;
+  const next = growthLevelBase * level ** 2;
+  if (next <= current) return 0;
+  return Math.max(0, Math.min(1, (points - current) / (next - current)));
+}
+
+function growthStageForAge(ageMs: number): string {
+  const days = ageMs / 86400000;
+  if (days < 3) return "幼年期";
+  if (days < 14) return "成长期";
+  return "成年期";
+}
+
+function formatAge(ageMs: number): string {
+  const totalMinutes = Math.floor(Math.max(0, ageMs) / 60000);
+  if (totalMinutes < 1) return "刚刚";
+  if (totalMinutes < 60) return `${totalMinutes} 分钟`;
+
+  const hours = Math.floor(totalMinutes / 60);
+  if (hours < 24) return `${hours} 小时 ${totalMinutes % 60} 分钟`;
+
+  const days = Math.floor(hours / 24);
+  if (days < 30) return `${days} 天 ${hours % 24} 小时`;
+
+  return `${Math.floor(days / 30)} 个月 ${days % 30} 天`;
+}
+
+function formatRecordTime(timestamp: number): string {
+  try {
+    return new Date(timestamp).toLocaleString("zh-CN", {
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return "";
+  }
+}
+
+function updateGrowthProfileUI() {
+  const ageMs = Date.now() - growthData.createdAt;
+  const level = growthLevelForPoints(growthData.intimacy);
+  const progress = growthProgressForPoints(growthData.intimacy);
+
+  if (growthAgeLabel) growthAgeLabel.textContent = formatAge(ageMs);
+  if (growthStageLabel) {
+    growthStageLabel.textContent = growthStageForAge(ageMs);
+  }
+  if (growthLevelLabel) growthLevelLabel.textContent = `Lv.${level}`;
+  if (growthProgressFill) {
+    growthProgressFill.style.width = `${Math.round(progress * 100)}%`;
+  }
+  if (growthCompanionshipLabel) {
+    growthCompanionshipLabel.textContent = `${growthData.companionship} 次`;
+  }
+  if (growthRecordsList) {
+    growthRecordsList.replaceChildren();
+    for (const record of growthData.records.slice().reverse().slice(0, 20)) {
+      const item = document.createElement("li");
+      item.className = "growth-record";
+
+      const text = document.createElement("span");
+      text.textContent = record.text;
+
+      const time = document.createElement("span");
+      time.className = "growth-record-time";
+      time.textContent = formatRecordTime(record.at);
+
+      item.append(text, time);
+      growthRecordsList.append(item);
+    }
+  }
+}
+
+function updateSleepButton() {
+  if (!sleepPetButton) return;
+  sleepPetButton.textContent = isSleeping ? "叫醒" : "睡觉";
+}
+
+function hideGrowthPanel() {
+  growthPanel?.classList.remove("open");
+  growthPanel?.setAttribute("aria-hidden", "true");
+  syncWindowHitRegions();
+}
+
+function showGrowthPanel() {
+  updateGrowthProfileUI();
+  hidePetContextMenu();
+  growthPanel?.classList.add("open");
+  growthPanel?.setAttribute("aria-hidden", "false");
+  syncWindowHitRegions();
+}
+
+function hidePetContextMenu() {
+  petContextMenu?.classList.remove("open");
+  petContextMenu?.setAttribute("aria-hidden", "true");
+  syncWindowHitRegions();
+}
+
+function showPetContextMenuAt(pointerX: number, pointerY: number) {
+  if (!petContextMenu) return;
+
+  petContextMenu.classList.add("open");
+  petContextMenu.setAttribute("aria-hidden", "false");
+  petContextMenu.style.visibility = "hidden";
+
+  const width = petContextMenu.offsetWidth;
+  const height = petContextMenu.offsetHeight;
+  const maxX = Math.max(8, window.innerWidth - width - 8);
+  const maxY = Math.max(8, window.innerHeight - height - 8);
+
+  petContextMenu.style.left = `${Math.min(Math.max(8, pointerX), maxX)}px`;
+  petContextMenu.style.top = `${Math.min(Math.max(8, pointerY), maxY)}px`;
+  petContextMenu.style.visibility = "visible";
+
+  lastPointerX = pointerX;
+  lastPointerY = pointerY;
+  syncWindowHitRegions();
+}
+
+async function openGrowthProfileAt(pointerX: number, pointerY: number) {
+  hidePetContextMenu();
+  lastPointerX = pointerX;
+  lastPointerY = pointerY;
+  showGrowthPanel();
+}
+
 function updateScaleControllerUI() {
   const percent = percentFromPetSize(petSize);
 
@@ -247,6 +735,7 @@ function hideScaleController() {
   }
   scaleController?.classList.remove("open");
   scaleController?.setAttribute("aria-hidden", "true");
+  syncWindowHitRegions();
 }
 
 function scheduleScaleControllerHide(delay = 1500) {
@@ -265,6 +754,7 @@ function showScaleController() {
   scaleController.classList.add("open");
   scaleController.setAttribute("aria-hidden", "false");
   updateScaleControllerUI();
+  syncWindowHitRegions();
   scheduleScaleControllerHide(4000);
 }
 
@@ -294,13 +784,16 @@ function applyPetSize(
   }
 
   return appWindow
-      .setSize(new LogicalSize(petSize + 60, petSize + 60))
+      .setSize(new LogicalSize(petSize + PET_WINDOW_MARGIN * 2, petSize + PET_WINDOW_MARGIN * 2))
       .catch((error) => {
         console.error("调整窗口大小失败：", error);
         diagnosticLog("pet scale resize failed", {
           error: formatError(error),
           petSize,
         });
+      })
+      .then(() => {
+        syncWindowHitRegions();
       });
 }
 
@@ -330,8 +823,8 @@ function showToast(message: string) {
 function animationAllowed() {
   return (
       !reduceMotionMedia.matches &&
-      !document.hidden &&
-      appActive
+      !isSleeping &&
+      sleepTransitionTimer === undefined
   );
 }
 
@@ -382,6 +875,18 @@ function clearIdleTimers() {
     window.clearTimeout(idleRandomTimer);
     idleRandomTimer = undefined;
   }
+  if (idleThoughtTimer !== undefined) {
+    window.clearTimeout(idleThoughtTimer);
+    idleThoughtTimer = undefined;
+  }
+  if (idleEmojiTimer !== undefined) {
+    window.clearTimeout(idleEmojiTimer);
+    idleEmojiTimer = undefined;
+  }
+  if (idleDecorationTimer !== undefined) {
+    window.clearTimeout(idleDecorationTimer);
+    idleDecorationTimer = undefined;
+  }
 }
 
 function clearIdleActionTimers() {
@@ -423,6 +928,13 @@ function cleanupBeforeExit() {
   cancelClickAnimation();
   cancelDropAnimation();
   hideScaleController();
+  hideGrowthPanel();
+  hidePetContextMenu();
+
+  if (sleepTransitionTimer !== undefined) {
+    window.clearTimeout(sleepTransitionTimer);
+    sleepTransitionTimer = undefined;
+  }
 
   if (toastTimer !== undefined) {
     window.clearTimeout(toastTimer);
@@ -443,8 +955,8 @@ function cleanupBeforeExit() {
 
   dragMoveUnlisten?.();
   dragMoveUnlisten = null;
-  appFocusUnlisten?.();
-  appFocusUnlisten = null;
+  petCountUnlisten?.();
+  petCountUnlisten = null;
   petEffects?.replaceChildren();
 
   pointerStart = null;
@@ -456,7 +968,9 @@ function cleanupBeforeExit() {
       "clicking",
       "jumping",
       "dragging",
-      "dropping"
+      "dropping",
+      "sleeping",
+      "shivering"
   );
   petImage?.classList.remove("sway", "tilting", "blink");
   // 当前 WebView 的事件监听器会在 Tauri 退出时随 WebView 一起销毁。
@@ -464,6 +978,7 @@ function cleanupBeforeExit() {
 
 function triggerBlink() {
   if (!petImage || isBlinking || !idleAnimationsAllowed()) return;
+  if (idleBodyAction) return;
   if (pet?.classList.contains("happy")) return;
 
   const openSource = petExpressions[currentExpression];
@@ -492,7 +1007,7 @@ function scheduleRandomBehavior() {
   if (!idleAnimationsAllowed()) return;
 
   // 保留原有眨眼节奏：4.5 到 9.5 秒随机一次。
-  const delay = 4500 + Math.random() * 5000;
+  const delay = 4500 + Math.random() * 5000 + idleIntervalPadding;
   randomBehaviorTimer = window.setTimeout(() => {
     randomBehaviorTimer = undefined;
     triggerRandomBehavior();
@@ -504,6 +1019,25 @@ function randomBetween(min: number, max: number): number {
   return min + Math.random() * (max - min);
 }
 
+function petCountDelayMultiplier(): number {
+  if (currentPetCount <= 3) return 1;
+  if (currentPetCount <= 6) return 1.35;
+  return 1.8;
+}
+
+function runNoticeableAction(action: () => void) {
+  if (!idleAnimationsAllowed() || idleBodyAction) return;
+
+  void invoke<boolean>("claim_idle_slot")
+      .then((allowed) => {
+        if (!allowed || !idleAnimationsAllowed()) return;
+        action();
+      })
+      .catch(() => {
+        if (idleAnimationsAllowed()) action();
+      });
+}
+
 function spawnPetEffect(
     glyph: string,
     color: string,
@@ -512,12 +1046,13 @@ function spawnPetEffect(
     size: number,
     dx: number,
     dy: number,
-    duration: number
+    duration: number,
+    extraClass?: string
 ) {
   if (!petEffects || reduceMotionMedia.matches) return;
 
   const effect = document.createElement("span");
-  effect.className = "pet-effect";
+  effect.className = extraClass ? `pet-effect ${extraClass}` : "pet-effect";
   effect.textContent = glyph;
   effect.style.left = `${x}px`;
   effect.style.top = `${y}px`;
@@ -569,7 +1104,7 @@ function scheduleIdleSway() {
     idleSwayTimer = undefined;
     triggerIdleSway();
     scheduleIdleSway();
-  }, 4000 + Math.random() * 4000);
+  }, 1500 + (10000 + Math.random() * 10000) * petCountDelayMultiplier() + idleIntervalPadding);
 }
 
 function triggerIdleJump() {
@@ -600,14 +1135,15 @@ function scheduleIdleJump() {
 
   idleJumpTimer = window.setTimeout(() => {
     idleJumpTimer = undefined;
-    triggerIdleJump();
+    runNoticeableAction(() => triggerIdleJump());
     scheduleIdleJump();
-  }, 15000 + Math.random() * 10000);
+  }, 800 + (15000 + Math.random() * 15000) * petCountDelayMultiplier() + idleIntervalPadding);
 }
 
 function triggerIdleHeart() {
-  if (!pet || !idleAnimationsAllowed()) return;
+  if (!pet || !idleAnimationsAllowed() || idleBodyAction) return;
   if (pet.classList.contains("happy")) return;
+  holdIdleEffectLock("heart", 1700);
 
   const heart = petEffectGlyphs[0];
   const rect = pet.getBoundingClientRect();
@@ -637,9 +1173,9 @@ function scheduleIdleHeart() {
 
   idleHeartTimer = window.setTimeout(() => {
     idleHeartTimer = undefined;
-    triggerIdleHeart();
+    runNoticeableAction(() => triggerIdleHeart());
     scheduleIdleHeart();
-  }, 15000 + Math.random() * 10000);
+  }, 1700 + (15000 + Math.random() * 15000) * petCountDelayMultiplier() + idleIntervalPadding);
 }
 
 function triggerIdleTilt() {
@@ -672,7 +1208,7 @@ function scheduleIdleTilt() {
     idleTiltTimer = undefined;
     triggerIdleTilt();
     scheduleIdleTilt();
-  }, 10000 + Math.random() * 8000);
+  }, 1300 + (10000 + Math.random() * 10000) * petCountDelayMultiplier() + idleIntervalPadding);
 }
 
 function startIdleBodyAction(
@@ -696,6 +1232,17 @@ function startIdleBodyAction(
   idleBodyActionTimer = window.setTimeout(() => {
     idleBodyActionTimer = undefined;
     target.classList.remove(className);
+    if (idleBodyAction === action) idleBodyAction = null;
+  }, duration);
+}
+
+function holdIdleEffectLock(action: string, duration: number) {
+  idleBodyAction = action;
+  if (idleBodyActionTimer !== undefined) {
+    window.clearTimeout(idleBodyActionTimer);
+  }
+  idleBodyActionTimer = window.setTimeout(() => {
+    idleBodyActionTimer = undefined;
     if (idleBodyAction === action) idleBodyAction = null;
   }, duration);
 }
@@ -737,22 +1284,249 @@ function scheduleIdleRandomAction() {
 
       switch (action) {
         case "twist":
-          triggerIdleTwist();
+          runNoticeableAction(() => triggerIdleTwist());
           break;
         case "look":
-          triggerIdleLook();
+          runNoticeableAction(() => triggerIdleLook());
           break;
         case "hop":
-          triggerIdleHop();
+          runNoticeableAction(() => triggerIdleHop());
           break;
         case "gentle-sway":
-          triggerIdleGentleSway();
+          runNoticeableAction(() => triggerIdleGentleSway());
           break;
       }
     }
 
     scheduleIdleRandomAction();
-  }, 6000 + Math.random() * 5000);
+  }, 2200 + (15000 + Math.random() * 15000) * petCountDelayMultiplier() + idleIntervalPadding);
+}
+
+function spawnConfettiBurst(
+    rect: DOMRect,
+    count: number,
+    options: { click?: boolean; ribbon?: boolean; fall?: boolean } = {}
+) {
+  if (!petEffects || reduceMotionMedia.matches) return;
+
+  for (let index = 0; index < count; index += 1) {
+    const piece = document.createElement("span");
+    piece.className = options.click
+        ? "pet-confetti click-effect"
+        : "pet-confetti";
+    piece.style.left = `${
+      rect.left + rect.width / 2 + randomBetween(-rect.width * 0.38, rect.width * 0.38)
+    }px`;
+    piece.style.top = `${
+      rect.top + rect.height / 2 + randomBetween(-rect.height * 0.28, rect.height * 0.28)
+    }px`;
+    piece.style.width = `${
+      options.ribbon ? randomBetween(3, 5) : randomBetween(4, 8)
+    }px`;
+    piece.style.height = `${
+      options.ribbon ? randomBetween(13, 20) : randomBetween(6, 12)
+    }px`;
+    if (options.ribbon) {
+      piece.style.borderRadius = "2px";
+    }
+    piece.style.background =
+        confettiColors[Math.floor(Math.random() * confettiColors.length)];
+    piece.style.setProperty(
+        "--dx",
+        `${options.fall ? randomBetween(-28, 28) : randomBetween(-40, 40)}px`
+    );
+    piece.style.setProperty(
+        "--dy",
+        `${
+          options.fall
+            ? randomBetween(18, 34)
+            : randomBetween(-48, -10)
+        }px`
+    );
+    piece.style.setProperty(
+        "--duration",
+        `${options.fall ? randomBetween(1100, 1700) : randomBetween(900, 1400)}ms`
+    );
+    piece.style.setProperty(
+        "--rot",
+        `${options.ribbon ? randomBetween(-120, 120) : randomBetween(-180, 180)}deg`
+    );
+    piece.style.setProperty("--scale", randomBetween(0.8, 1.2).toFixed(2));
+
+    petEffects.append(piece);
+    const remove = () => piece.remove();
+    piece.addEventListener("animationend", remove, { once: true });
+    piece.addEventListener("animationcancel", remove, { once: true });
+  }
+}
+
+function triggerIdleThought() {
+  if (!pet || !idleAnimationsAllowed() || idleBodyAction) return;
+  holdIdleEffectLock("thought", 3000);
+
+  const rect = pet.getBoundingClientRect();
+  spawnPetEffect(
+      "💭",
+      "#8a7f95",
+      rect.left + rect.width * 0.63,
+      rect.top + rect.height * 0.16,
+      randomBetween(30, 38),
+      randomBetween(-6, 6),
+      randomBetween(-18, -10),
+      randomBetween(2400, 3000)
+  );
+}
+
+function scheduleIdleThought() {
+  if (idleThoughtTimer !== undefined) {
+    window.clearTimeout(idleThoughtTimer);
+    idleThoughtTimer = undefined;
+  }
+  if (!idleAnimationsAllowed()) return;
+
+  idleThoughtTimer = window.setTimeout(() => {
+    idleThoughtTimer = undefined;
+    runNoticeableAction(() => triggerIdleThought());
+    scheduleIdleThought();
+  }, 3000 + (15000 + Math.random() * 15000) * petCountDelayMultiplier() + idleIntervalPadding);
+}
+
+function triggerIdleEmoji() {
+  if (!pet || !idleAnimationsAllowed() || idleBodyAction) return;
+  holdIdleEffectLock("emoji", 4200);
+
+  const rect = pet.getBoundingClientRect();
+  const emoji = petEmojis[Math.floor(Math.random() * petEmojis.length)];
+  const side = Math.random() < 0.5 ? 0.18 : 0.82;
+
+  spawnPetEffect(
+      emoji,
+      "#ffffff",
+      rect.left + rect.width * side,
+      rect.top + rect.height * 0.16,
+      randomBetween(30, 42),
+      randomBetween(-8, 8),
+      randomBetween(-22, -12),
+      randomBetween(3000, 4200)
+  );
+}
+
+function scheduleIdleEmoji() {
+  if (idleEmojiTimer !== undefined) {
+    window.clearTimeout(idleEmojiTimer);
+    idleEmojiTimer = undefined;
+  }
+  if (!idleAnimationsAllowed()) return;
+
+  idleEmojiTimer = window.setTimeout(() => {
+    idleEmojiTimer = undefined;
+    runNoticeableAction(() => triggerIdleEmoji());
+    scheduleIdleEmoji();
+  }, 4200 + (15000 + Math.random() * 15000) * petCountDelayMultiplier() + idleIntervalPadding);
+}
+
+function triggerIdleDecoration() {
+  if (!pet || !idleAnimationsAllowed() || idleBodyAction) return;
+  holdIdleEffectLock("decoration", 1900);
+
+  const rect = pet.getBoundingClientRect();
+  const centerX = rect.left + rect.width / 2;
+  const centerY = rect.top + rect.height / 2;
+  const star = petEffectGlyphs[1];
+  const note = petEffectGlyphs[3];
+  const petal = petEffectGlyphs[5];
+  const bubble = petEffectGlyphs[6];
+  const types = ["stars", "notes", "petals", "bubbles", "confetti"];
+  const type = types[Math.floor(Math.random() * types.length)];
+
+  if (type === "stars") {
+    const count = 5 + Math.floor(Math.random() * 3);
+    for (let index = 0; index < count; index += 1) {
+      const angle = Math.random() * Math.PI * 2;
+      const x =
+          centerX + Math.cos(angle) * rect.width * randomBetween(0.25, 0.4);
+      const y =
+          centerY + Math.sin(angle) * rect.height * randomBetween(0.2, 0.35);
+      spawnPetEffect(
+          star.glyph,
+          star.color,
+          x,
+          y,
+          randomBetween(18, 26),
+          Math.cos(angle) * randomBetween(20, 40),
+          Math.sin(angle) * randomBetween(20, 40),
+          randomBetween(1000, 1500)
+      );
+    }
+    return;
+  }
+
+  if (type === "notes") {
+    const count = 2 + Math.floor(Math.random() * 2);
+    for (let index = 0; index < count; index += 1) {
+      spawnPetEffect(
+          note.glyph,
+          note.color,
+          centerX + randomBetween(-rect.width * 0.2, rect.width * 0.2),
+          rect.top + rect.height * 0.26,
+          randomBetween(20, 28),
+          randomBetween(-10, 10),
+          randomBetween(-32, -18),
+          randomBetween(1200, 1800)
+      );
+    }
+    return;
+  }
+
+  if (type === "petals") {
+    const count = 3 + Math.floor(Math.random() * 3);
+    for (let index = 0; index < count; index += 1) {
+      spawnPetEffect(
+          petal.glyph,
+          petal.color,
+          centerX + randomBetween(-rect.width * 0.34, rect.width * 0.34),
+          rect.top + rect.height * 0.22 + randomBetween(-8, 8),
+          randomBetween(18, 26),
+          randomBetween(-20, 20),
+          randomBetween(15, 35),
+          randomBetween(1300, 1900)
+      );
+    }
+    return;
+  }
+
+  if (type === "bubbles") {
+    const count = 3 + Math.floor(Math.random() * 3);
+    for (let index = 0; index < count; index += 1) {
+      spawnPetEffect(
+          bubble.glyph,
+          bubble.color,
+          centerX + randomBetween(-rect.width * 0.3, rect.width * 0.3),
+          centerY + randomBetween(-rect.height * 0.2, rect.height * 0.2),
+          randomBetween(16, 24),
+          randomBetween(-10, 10),
+          randomBetween(-45, -25),
+          randomBetween(1300, 1900)
+      );
+    }
+    return;
+  }
+
+  spawnConfettiBurst(rect, 8 + Math.floor(Math.random() * 5));
+}
+
+function scheduleIdleDecoration() {
+  if (idleDecorationTimer !== undefined) {
+    window.clearTimeout(idleDecorationTimer);
+    idleDecorationTimer = undefined;
+  }
+  if (!idleAnimationsAllowed()) return;
+
+  idleDecorationTimer = window.setTimeout(() => {
+    idleDecorationTimer = undefined;
+    runNoticeableAction(() => triggerIdleDecoration());
+    scheduleIdleDecoration();
+  }, 1900 + (15000 + Math.random() * 15000) * petCountDelayMultiplier() + idleIntervalPadding);
 }
 
 function scheduleIdleAnimations() {
@@ -764,6 +1538,9 @@ function scheduleIdleAnimations() {
   scheduleIdleHeart();
   scheduleIdleTilt();
   scheduleIdleRandomAction();
+  scheduleIdleThought();
+  scheduleIdleEmoji();
+  scheduleIdleDecoration();
 }
 
 function cancelClickAnimation() {
@@ -797,6 +1574,7 @@ function startDragVisual() {
   if (!pet) return;
 
   isDragging = true;
+  syncWindowHitRegions();
 
   if (dragEndTimer !== undefined) {
     window.clearTimeout(dragEndTimer);
@@ -824,6 +1602,7 @@ function finishDrag() {
   if (!isDragging) return;
 
   isDragging = false;
+  syncWindowHitRegions();
   if (dragEndTimer !== undefined) {
     window.clearTimeout(dragEndTimer);
     dragEndTimer = undefined;
@@ -850,8 +1629,110 @@ function finishDrag() {
   }, 700);
 }
 
+function pickClickEffectTheme(excluded: string[]): ClickEffectTheme | null {
+  const candidates = clickEffectThemes.filter(
+      (theme) => !excluded.includes(theme.id)
+  );
+  const pool = candidates.length > 0 ? candidates : clickEffectThemes;
+  if (pool.length === 0) return null;
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+
+function spawnClickTheme(
+    theme: ClickEffectTheme,
+    rect: DOMRect,
+    secondary = false
+) {
+  if (theme.particles === "ribbon") {
+    const count = secondary
+        ? 3
+        : Math.round(randomBetween(theme.countMin, theme.countMax));
+    spawnConfettiBurst(rect, count, { click: true, ribbon: true, fall: true });
+    return;
+  }
+
+  const glyphs = theme.glyphs ?? [];
+  if (glyphs.length === 0) return;
+
+  const centerX = rect.left + rect.width / 2;
+  const centerY = rect.top + rect.height / 2;
+  const count = secondary
+      ? 1
+      : Math.round(randomBetween(theme.countMin, theme.countMax));
+
+  for (let index = 0; index < count; index += 1) {
+    const glyph = glyphs[Math.floor(Math.random() * glyphs.length)];
+    const angle = Math.random() * Math.PI * 2;
+    const radiusX = rect.width * randomBetween(0.34, 0.52);
+    const radiusY = rect.height * randomBetween(0.28, 0.44);
+    let dx: number;
+    let dy: number;
+
+    if (theme.drift === "up") {
+      dx = randomBetween(-14, 14);
+      dy = -randomBetween(18, 34);
+    } else if (theme.drift === "down") {
+      dx = randomBetween(-16, 16);
+      dy = randomBetween(14, 28);
+    } else {
+      dx = Math.cos(angle) * randomBetween(18, 30);
+      dy = Math.sin(angle) * randomBetween(18, 30);
+    }
+
+    spawnPetEffect(
+        glyph,
+        theme.color,
+        centerX + Math.cos(angle) * radiusX,
+        centerY + Math.sin(angle) * radiusY,
+        randomBetween(theme.sizeMin, theme.sizeMax),
+        dx,
+        dy,
+        randomBetween(950, 1450),
+        "click-effect"
+    );
+  }
+
+  if (theme.confetti) {
+    spawnConfettiBurst(rect, secondary ? 3 : 6, {
+      click: true,
+      fall: true,
+    });
+  }
+}
+
+function spawnRandomClickEffects() {
+  if (!pet) return;
+
+  const rect = pet.getBoundingClientRect();
+  const recent = [...recentClickEffectThemes];
+  const primary = pickClickEffectTheme(recent);
+  if (!primary) return;
+
+  spawnClickTheme(primary, rect);
+  recent.push(primary.id);
+
+  if (Math.random() < 0.25) {
+    const secondary = pickClickEffectTheme(recent);
+    if (secondary) {
+      spawnClickTheme(secondary, rect, true);
+      recent.push(secondary.id);
+    }
+  }
+
+  recentClickEffectThemes = recent.slice(-2);
+}
+
 function triggerPetClick() {
-  if (!pet || reduceMotionMedia.matches || isDragging || appExiting) return;
+  if (
+    !pet ||
+    reduceMotionMedia.matches ||
+    isDragging ||
+    isSleeping ||
+    sleepTransitionTimer !== undefined ||
+    appExiting
+  ) {
+    return;
+  }
 
   isClickAnimating = true;
   stopIdleAnimations();
@@ -866,28 +1747,8 @@ function triggerPetClick() {
   void pet.offsetWidth;
   pet.classList.add("clicking");
 
-  const rect = pet.getBoundingClientRect();
-  const centerX = rect.left + rect.width / 2;
-  const centerY = rect.top + rect.height / 2;
-  const count = 4 + Math.floor(Math.random() * 3);
-
-  for (let index = 0; index < count; index += 1) {
-    const item =
-        petEffectGlyphs[Math.floor(Math.random() * petEffectGlyphs.length)];
-    const angle = Math.random() * Math.PI * 2;
-    const radiusX = rect.width * randomBetween(0.18, 0.38);
-    const radiusY = rect.height * randomBetween(0.12, 0.28);
-
-    spawnPetEffect(
-        item.glyph,
-        item.color,
-        centerX + Math.cos(angle) * radiusX,
-        centerY + Math.sin(angle) * radiusY,
-        randomBetween(24, 34),
-        randomBetween(-20, 20),
-        randomBetween(-30, -14),
-        randomBetween(950, 1400)
-    );
+  if (Math.random() < clickEffectChance) {
+    spawnRandomClickEffects();
   }
 
   if (clickAnimationTimer !== undefined) {
@@ -901,9 +1762,129 @@ function triggerPetClick() {
   }, 1100);
 }
 
+function playGrowthCelebration(level: number) {
+  showToast(`亲密度升级到 Lv.${level}`);
+  if (!pet || reduceMotionMedia.matches) return;
+
+  const rect = pet.getBoundingClientRect();
+  const centerX = rect.left + rect.width / 2;
+  const centerY = rect.top + rect.height / 2;
+  const star = petEffectGlyphs[1];
+
+  for (let index = 0; index < 7; index += 1) {
+    const angle = (Math.PI * 2 * index) / 7 + randomBetween(-0.2, 0.2);
+    spawnPetEffect(
+        star.glyph,
+        star.color,
+        centerX + Math.cos(angle) * rect.width * 0.32,
+        centerY + Math.sin(angle) * rect.height * 0.3,
+        randomBetween(22, 30),
+        Math.cos(angle) * randomBetween(25, 42),
+        Math.sin(angle) * randomBetween(25, 42),
+        randomBetween(1000, 1500)
+    );
+  }
+
+  spawnConfettiBurst(rect, 10);
+}
+
+function recordCompanionClick() {
+  if (isSleeping || sleepTransitionTimer !== undefined || appExiting) return;
+
+  const now = Date.now();
+  if (now - growthData.lastClickAt < growthClickCooldownMs) return;
+
+  growthData.lastClickAt = now;
+  const previousLevel = growthLevelForPoints(growthData.intimacy);
+  growthData.intimacy += 1;
+  growthData.companionship += 1;
+  const nextLevel = growthLevelForPoints(growthData.intimacy);
+
+  if (nextLevel > previousLevel) {
+    growthData.records.push({
+      at: now,
+      text: `等级提升到 Lv.${nextLevel}`,
+    });
+    growthData.records = growthData.records.slice(-20);
+    saveGrowthData();
+    updateGrowthProfileUI();
+    playGrowthCelebration(nextLevel);
+  } else {
+    saveGrowthData();
+    updateGrowthProfileUI();
+  }
+}
+
+function applySleepState(sleeping: boolean) {
+  if (isSleeping === sleeping && sleepTransitionTimer === undefined) {
+    updateSleepButton();
+    return;
+  }
+
+  if (sleepTransitionTimer !== undefined) {
+    window.clearTimeout(sleepTransitionTimer);
+    sleepTransitionTimer = undefined;
+  }
+
+  pet?.classList.remove("shivering");
+  isSleeping = sleeping;
+  saveSleepingState();
+  updateSleepButton();
+  stopIdleAnimations();
+  cancelClickAnimation();
+  cancelDropAnimation();
+
+  if (!pet) return;
+
+  petEffects?.replaceChildren();
+  pet.classList.remove("sleeping");
+  void pet.offsetWidth;
+  pet.classList.add("shivering");
+
+  const rect = pet.getBoundingClientRect();
+  if (sleeping) {
+    const cry = Math.random() < 0.35;
+    const glyph = cry
+        ? "叽叽叽"
+        : Math.random() < 0.5
+            ? "😴"
+            : "💤";
+    spawnPetEffect(
+        glyph,
+        "#8a7f95",
+        rect.left + rect.width * 0.68,
+        rect.top + rect.height * 0.18,
+        cry ? 18 : 32,
+        randomBetween(-4, 4),
+        randomBetween(-18, -10),
+        cry ? 1400 : 1900
+    );
+  } else {
+    spawnPetEffect(
+        Math.random() < 0.5 ? "🥰" : "😆",
+        "#ff6f91",
+        rect.left + rect.width * 0.68,
+        rect.top + rect.height * 0.18,
+        34,
+        randomBetween(-4, 4),
+        randomBetween(-18, -10),
+        1600
+    );
+  }
+
+  sleepTransitionTimer = window.setTimeout(() => {
+    sleepTransitionTimer = undefined;
+    pet?.classList.remove("shivering");
+    pet?.classList.toggle("sleeping", isSleeping);
+    syncAnimationState();
+  }, 450);
+}
+
 function syncAnimationState() {
   const paused =
-      reduceMotionMedia.matches || document.hidden || !appActive;
+      reduceMotionMedia.matches ||
+      isSleeping ||
+      sleepTransitionTimer !== undefined;
 
   document.body.classList.toggle("animations-paused", paused);
 
@@ -914,237 +1895,10 @@ function syncAnimationState() {
   }
 }
 
-async function getWindowGeometry() {
-  diagnosticLog("getWindowGeometry start");
-  const [size, position, scaleFactor] = await Promise.all([
-    appWindow.innerSize(),
-    appWindow.outerPosition(),
-    appWindow.scaleFactor(),
-  ]);
-
-  const geometry = {
-    width: size.width / scaleFactor,
-    height: size.height / scaleFactor,
-    x: position.x / scaleFactor,
-    y: position.y / scaleFactor,
-  };
-  diagnosticLog("getWindowGeometry done", geometry);
-  return geometry;
-}
-
-async function getLogicalWorkArea() {
-  diagnosticLog("getLogicalWorkArea start");
-  const monitor = await currentMonitor();
-  if (!monitor) {
-    diagnosticLog("getLogicalWorkArea done", { monitor: null });
-    return null;
-  }
-
-  const scale = monitor.scaleFactor;
-  const area = {
-    x: monitor.workArea.position.x / scale,
-    y: monitor.workArea.position.y / scale,
-    width: monitor.workArea.size.width / scale,
-    height: monitor.workArea.size.height / scale,
-  };
-  diagnosticLog("getLogicalWorkArea done", area);
-  return area;
-}
-
-function waitForViewportSize(width: number, height: number, timeout = 220) {
-  return new Promise<void>((resolve) => {
-    const started = performance.now();
-    let attempts = 0;
-
-    diagnosticLog("waitForViewportSize start", {
-      targetWidth: width,
-      targetHeight: height,
-      timeout,
-      innerWidth: window.innerWidth,
-      innerHeight: window.innerHeight,
-    });
-
-    const check = () => {
-      attempts += 1;
-      const matches =
-          Math.abs(window.innerWidth - width) < 2 &&
-          Math.abs(window.innerHeight - height) < 2;
-      const elapsed = performance.now() - started;
-
-      if (matches || elapsed > timeout) {
-        diagnosticLog("waitForViewportSize done", {
-          targetWidth: width,
-          targetHeight: height,
-          innerWidth: window.innerWidth,
-          innerHeight: window.innerHeight,
-          matched: matches,
-          timedOut: !matches && elapsed > timeout,
-          elapsedMs: Math.round(elapsed),
-          attempts,
-        });
-        resolve();
-        return;
-      }
-
-      window.requestAnimationFrame(check);
-    };
-
-    check();
-  });
-}
-
-async function expandMenuWindow(pointerX: number, pointerY: number) {
-  diagnosticLog("expandMenuWindow start", { pointerX, pointerY });
-  if (!addPanel) {
-    diagnosticLog("expandMenuWindow done", { skipped: true, reason: "no panel" });
-    return { pointerX, pointerY };
-  }
-
-  const geometry = await getWindowGeometry();
-  const workArea = await getLogicalWorkArea();
-  const maxWidth = workArea ? Math.max(260, workArea.width - 8) : 520;
-  const maxHeight = workArea ? Math.max(300, workArea.height - 8) : 760;
-  const panelWidth = Math.min(320, Math.max(220, maxWidth - 16));
-
-  const previousWidth = addPanel.style.width;
-  const previousMaxHeight = addPanel.style.maxHeight;
-  addPanel.style.width = `${panelWidth}px`;
-  addPanel.style.maxHeight = "none";
-  const naturalHeight = addPanel.scrollHeight;
-  addPanel.style.width = previousWidth;
-  addPanel.style.maxHeight = previousMaxHeight;
-
-  const targetWidth = Math.min(
-      Math.max(geometry.width, panelWidth + 16),
-      maxWidth
-  );
-  const targetHeight = Math.min(
-      Math.max(geometry.height, naturalHeight + 16),
-      maxHeight
-  );
-
-  diagnosticLog("expandMenuWindow target", {
-    geometry,
-    workArea,
-    panelWidth,
-    naturalHeight,
-    targetWidth,
-    targetHeight,
-  });
-
-  if (
-      targetWidth <= geometry.width + 0.5 &&
-      targetHeight <= geometry.height + 0.5
-  ) {
-    diagnosticLog("expandMenuWindow done", { expanded: false });
-    return { pointerX, pointerY };
-  }
-
-  let targetX = geometry.x - (targetWidth - geometry.width) / 2;
-  let targetY = geometry.y - (targetHeight - geometry.height) / 2;
-
-  if (workArea) {
-    targetX = clamp(
-        targetX,
-        workArea.x + 4,
-        workArea.x + workArea.width - targetWidth - 4
-    );
-    targetY = clamp(
-        targetY,
-        workArea.y + 4,
-        workArea.y + workArea.height - targetHeight - 4
-    );
-  }
-
-  menuWindowState = geometry;
-
-  try {
-    diagnosticLog("expandMenuWindow setSize start", {
-      width: targetWidth,
-      height: targetHeight,
-    });
-    await appWindow.setSize(new LogicalSize(targetWidth, targetHeight));
-    diagnosticLog("expandMenuWindow setSize done");
-
-    diagnosticLog("expandMenuWindow setPosition start", {
-      x: targetX,
-      y: targetY,
-    });
-    await appWindow.setPosition(new LogicalPosition(targetX, targetY));
-    diagnosticLog("expandMenuWindow setPosition done");
-  } catch (error) {
-    menuWindowState = null;
-    diagnosticLog("expandMenuWindow failed", {
-      error: formatError(error),
-    });
-    throw error;
-  }
-
-  diagnosticLog("expandMenuWindow waitForViewportSize start");
-  await waitForViewportSize(targetWidth, targetHeight);
-  diagnosticLog("expandMenuWindow waitForViewportSize done");
-
-  const result = {
-    pointerX: geometry.x + pointerX - targetX,
-    pointerY: geometry.y + pointerY - targetY,
-  };
-  diagnosticLog("expandMenuWindow done", { expanded: true, ...result });
-  return result;
-}
-
-function restoreMenuWindow() {
-  if (menuWindowRestore) {
-    diagnosticLog("restoreMenuWindow already running", { pending: true });
-    return menuWindowRestore;
-  }
-
-  const state = menuWindowState;
-  menuWindowState = null;
-  diagnosticLog("restoreMenuWindow start", {
-    state,
-    hasState: state !== null,
-  });
-
-  if (!state) {
-    diagnosticLog("restoreMenuWindow done", { skipped: true });
-    return Promise.resolve();
-  }
-
-  menuWindowRestore = (async () => {
-    try {
-      diagnosticLog("restoreMenuWindow setSize start", {
-        width: state.width,
-        height: state.height,
-      });
-      await appWindow.setSize(new LogicalSize(state.width, state.height));
-      diagnosticLog("restoreMenuWindow setSize done");
-
-      diagnosticLog("restoreMenuWindow setPosition start", {
-        x: state.x,
-        y: state.y,
-      });
-      await appWindow.setPosition(new LogicalPosition(state.x, state.y));
-      diagnosticLog("restoreMenuWindow setPosition done");
-    } catch (error) {
-      console.error("恢复宠物窗口尺寸失败：", error);
-      diagnosticLog("restoreMenuWindow failed", {
-        error: formatError(error),
-      });
-    } finally {
-      menuWindowRestore = null;
-      diagnosticLog("restoreMenuWindow done", { cleared: true });
-    }
-  })();
-
-  return menuWindowRestore;
-}
-
 async function openMenuAt(pointerX: number, pointerY: number) {
   diagnosticLog("openMenuAt start", {
     pointerX,
     pointerY,
-    restorePending: menuWindowRestore !== null,
-    windowState: menuWindowState,
   });
 
   lastPointerX = pointerX;
@@ -1153,33 +1907,6 @@ async function openMenuAt(pointerX: number, pointerY: number) {
   selectedImageIndex = currentExpression;
   updateThumbnailSelection();
   void updatePetCount();
-
-  if (menuWindowRestore) {
-    diagnosticLog("openMenuAt await restore start");
-    await menuWindowRestore;
-    diagnosticLog("openMenuAt await restore done");
-  } else {
-    diagnosticLog("openMenuAt no restore pending");
-  }
-
-  if (!menuWindowState) {
-    diagnosticLog("openMenuAt expand start");
-    try {
-      const adjusted = await expandMenuWindow(pointerX, pointerY);
-      lastPointerX = adjusted.pointerX;
-      lastPointerY = adjusted.pointerY;
-      diagnosticLog("openMenuAt expand done", adjusted);
-    } catch (error) {
-      console.error("展开菜单窗口失败：", error);
-      diagnosticLog("openMenuAt expand failed", {
-        error: formatError(error),
-      });
-    }
-  } else {
-    diagnosticLog("openMenuAt skip expand", {
-      windowState: menuWindowState,
-    });
-  }
 
   diagnosticLog("openMenuAt panel open start");
   positionPanel(lastPointerX, lastPointerY);
@@ -1286,22 +2013,101 @@ function updateThumbnailSelection() {
   );
 }
 
+function buildCategoryTabs() {
+  if (!petCategoryTabs) return;
+
+  const groups = ["全部", ...new Set(petGroups)];
+  if (!groups.includes(selectedPetGroup)) {
+    selectedPetGroup = "全部";
+    selectedPetCategory = "全部";
+  }
+
+  petCategoryTabs.replaceChildren();
+  groups.forEach((group) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "pet-category-button";
+    button.textContent = group;
+    button.setAttribute("role", "tab");
+    const selected = selectedPetGroup === group;
+    button.classList.toggle("selected", selected);
+    button.setAttribute("aria-selected", String(selected));
+
+    button.addEventListener("click", () => {
+      selectedPetGroup = group;
+      selectedPetCategory = "全部";
+      buildCategoryTabs();
+      buildThumbnails();
+    });
+
+    petCategoryTabs.append(button);
+  });
+
+  buildSubcategoryTabs();
+}
+
+function buildSubcategoryTabs() {
+  if (!petSubcategoryTabs) return;
+
+  const children = gallerySubcategories[selectedPetGroup] ?? [];
+  if (children.length === 0) {
+    petSubcategoryTabs.replaceChildren();
+    petSubcategoryTabs.hidden = true;
+    selectedPetCategory = "全部";
+    return;
+  }
+
+  petSubcategoryTabs.hidden = false;
+  if (selectedPetCategory !== "全部" && !children.includes(selectedPetCategory)) {
+    selectedPetCategory = "全部";
+  }
+
+  petSubcategoryTabs.replaceChildren();
+  ["全部", ...children].forEach((category) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "pet-category-button";
+    button.textContent = category;
+    button.setAttribute("role", "tab");
+    const selected = selectedPetCategory === category;
+    button.classList.toggle("selected", selected);
+    button.setAttribute("aria-selected", String(selected));
+
+    button.addEventListener("click", () => {
+      selectedPetCategory = category;
+      buildSubcategoryTabs();
+      buildThumbnails();
+    });
+
+    petSubcategoryTabs.append(button);
+  });
+}
+
 function buildThumbnails() {
   if (!petThumbnails) return;
 
   petThumbnails.replaceChildren();
 
   petExpressions.forEach((src, index) => {
+    const group = petGroups[index] ?? "自定义";
+    const category = petCategories[index] ?? "自定义";
+    if (selectedPetGroup !== "全部" && group !== selectedPetGroup) {
+      return;
+    }
+    if (selectedPetCategory !== "全部" && category !== selectedPetCategory) {
+      return;
+    }
+
     const button = document.createElement("button");
     button.type = "button";
     button.className = "pet-thumb";
     button.dataset.index = String(index);
-    button.title = `素材 ${index + 1}`;
-    button.setAttribute("aria-label", `素材 ${index + 1}`);
+    button.title = `素材 ${index + 1} · ${category}`;
+    button.setAttribute("aria-label", `素材 ${index + 1} · ${category}`);
 
     const image = document.createElement("img");
     image.src = src;
-    image.alt = `素材 ${index + 1}`;
+    image.alt = `素材 ${index + 1} · ${category}`;
     image.draggable = false;
 
     button.append(image);
@@ -1382,11 +2188,14 @@ function positionPanel(pointerX: number, pointerY: number) {
 
 function setPanelOpen(open: boolean) {
   diagnosticLog("setPanelOpen", { open });
+  hidePetContextMenu();
   addPanel?.classList.toggle("open", open);
   addPanel?.setAttribute("aria-hidden", String(!open));
 
   if (open) {
     hideScaleController();
+    hideGrowthPanel();
+    updateSleepButton();
     if (petCountInput) {
       petCountInput.focus();
       petCountInput.select();
@@ -1394,13 +2203,16 @@ function setPanelOpen(open: boolean) {
   }
 
   if (!open) {
-    void restoreMenuWindow();
+    hideGrowthPanel();
   }
+
+  syncWindowHitRegions();
 }
 
 async function updatePetCount() {
   try {
     const count = await invoke<number>("pet_count");
+    currentPetCount = count;
     if (petCountLabel) {
       petCountLabel.textContent = `${count} 只`;
     }
@@ -1418,8 +2230,11 @@ async function loadInitialCustomImage() {
     const customImage = await invoke<string | null>("get_pet_image_data");
     if (customImage) {
       petExpressions.push(customImage);
+      petGroups.push("自定义");
+      petCategories.push("自定义");
       currentExpression = petExpressions.length - 1;
       selectedImageIndex = (currentExpression + 1) % petExpressions.length;
+      buildCategoryTabs();
       buildThumbnails();
       setExpression(currentExpression, false);
     }
@@ -1446,7 +2261,7 @@ if (petImage) {
 
 if (savedScalePercent !== 100) {
   void appWindow
-      .setSize(new LogicalSize(petSize + 60, petSize + 60))
+      .setSize(new LogicalSize(petSize + PET_WINDOW_MARGIN * 2, petSize + PET_WINDOW_MARGIN * 2))
       .catch((error) => {
         console.error("恢复桌宠大小失败：", error);
         diagnosticLog("pet scale restore failed", {
@@ -1459,7 +2274,9 @@ if (savedScalePercent !== 100) {
 updateScaleControllerUI();
 
 setExpression(currentExpression, false);
+buildCategoryTabs();
 buildThumbnails();
+syncWindowHitRegions();
 void updatePetCount();
 
 if (hasInitialCustomImage) {
@@ -1542,7 +2359,11 @@ if (pet && petImage) {
     if (event.detail > 1) {
       return;
     }
+    if (isSleeping || sleepTransitionTimer !== undefined) {
+      return;
+    }
 
+    recordCompanionClick();
     triggerPetClick();
   });
 
@@ -1553,8 +2374,6 @@ if (pet && petImage) {
       clientX: event.clientX,
       clientY: event.clientY,
       detail: event.detail,
-      restorePending: menuWindowRestore !== null,
-      windowState: menuWindowState,
     });
     void openMenuAt(event.clientX, event.clientY);
   });
@@ -1569,7 +2388,6 @@ if (pet && petImage) {
 
         if (addPanel?.classList.contains("open")) {
           setPanelOpen(false);
-          await restoreMenuWindow();
         }
 
         const change = event.deltaY < 0 ? 10 : -10;
@@ -1594,7 +2412,6 @@ closeMenuButton?.addEventListener("click", () => {
 scalePetButton?.addEventListener("click", async () => {
   diagnosticLog("scale menu click");
   setPanelOpen(false);
-  await restoreMenuWindow();
   showScaleController();
 });
 
@@ -1617,6 +2434,25 @@ scaleSlider?.addEventListener("input", () => {
 scaleResetButton?.addEventListener("click", () => {
   void applyPetSize(PET_BASE_SIZE);
   scheduleScaleControllerHide();
+});
+
+sleepPetButton?.addEventListener("click", async () => {
+  const nextSleeping = !isSleeping;
+  hidePetContextMenu();
+  if (addPanel?.classList.contains("open")) {
+    setPanelOpen(false);
+  } else {
+    hideGrowthPanel();
+  }
+  applySleepState(nextSleeping);
+});
+
+growthProfileButton?.addEventListener("click", () => {
+  void openGrowthProfileAt(lastPointerX, lastPointerY);
+});
+
+closeGrowthPanelButton?.addEventListener("click", () => {
+  hideGrowthPanel();
 });
 
 addPetsButton?.addEventListener("click", async () => {
@@ -1772,6 +2608,8 @@ closePetButton?.addEventListener("click", async () => {
     await invoke("close_pet");
     try {
       window.localStorage.removeItem(scaleStorageKey());
+      window.localStorage.removeItem(sleepStorageKey());
+      window.localStorage.removeItem(growthStorageKey());
     } catch {
       // 窗口销毁前清理失败不影响关闭流程。
     }
@@ -1809,13 +2647,56 @@ quitAppButton?.addEventListener("click", async () => {
 
 window.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
+    if (growthPanel?.classList.contains("open")) {
+      hideGrowthPanel();
+      return;
+    }
+    if (petContextMenu?.classList.contains("open")) {
+      hidePetContextMenu();
+      return;
+    }
     setPanelOpen(false);
   }
 });
 
-// 右键不再打开菜单，同时屏蔽浏览器默认右键菜单。
+// 右键桌宠弹出快捷菜单，同时屏蔽浏览器默认右键菜单。
 window.addEventListener("contextmenu", (event) => {
   event.preventDefault();
+
+  const target = event.target;
+  if (
+    target instanceof Node &&
+    (addPanel?.contains(target) ||
+        petContextMenu?.contains(target) ||
+        growthPanel?.contains(target) ||
+        scaleController?.contains(target))
+  ) {
+    return;
+  }
+
+  if (target instanceof Node && pet?.contains(target)) {
+    showPetContextMenuAt(event.clientX, event.clientY);
+  }
+});
+
+// 点击快捷菜单外部自动收起。
+document.addEventListener("pointerdown", (event) => {
+  if (!petContextMenu?.classList.contains("open")) return;
+
+  const target = event.target;
+  if (target instanceof Node && petContextMenu.contains(target)) return;
+
+  hidePetContextMenu();
+});
+
+// 点击成长档案外部时收起，并在没有主菜单时恢复窗口尺寸。
+document.addEventListener("pointerdown", (event) => {
+  if (!growthPanel?.classList.contains("open")) return;
+
+  const target = event.target;
+  if (target instanceof Node && growthPanel.contains(target)) return;
+
+  hideGrowthPanel();
 });
 
 // 点击菜单外部自动收起。
@@ -1823,7 +2704,12 @@ document.addEventListener("pointerdown", (event) => {
   if (!addPanel?.classList.contains("open")) return;
 
   const target = event.target;
-  if (target instanceof Node && addPanel.contains(target)) return;
+  if (
+    target instanceof Node &&
+    (addPanel.contains(target) || growthPanel?.contains(target))
+  ) {
+    return;
+  }
 
   setPanelOpen(false);
 });
@@ -1842,10 +2728,6 @@ window.addEventListener("focus", () => {
   void updatePetCount();
 });
 
-document.addEventListener("visibilitychange", () => {
-  syncAnimationState();
-});
-
 reduceMotionMedia.addEventListener("change", () => {
   syncAnimationState();
 });
@@ -1861,6 +2743,13 @@ window.addEventListener("pointercancel", () => {
     finishDrag();
   }
 });
+
+if (isSleeping) {
+  pet?.classList.add("sleeping");
+}
+updateSleepButton();
+updateGrowthProfileUI();
+saveGrowthData();
 
 syncAnimationState();
 
@@ -1883,23 +2772,29 @@ void appWindow
       });
     });
 
-void listen<boolean>("app-focus-changed", (event) => {
-  const nextActive = event.payload === true;
-  if (appActive === nextActive) return;
+void listen<number>("pet-count-changed", (event) => {
+  if (typeof event.payload !== "number") return;
 
-  appActive = nextActive;
-  syncAnimationState();
+  currentPetCount = event.payload;
+  if (petCountLabel) {
+    petCountLabel.textContent = `${event.payload} 只`;
+  }
+  if (closePetButton) {
+    closePetButton.disabled = event.payload <= 1;
+    closePetButton.title =
+        event.payload <= 1 ? "至少保留一个桌宠" : "关闭此桌宠";
+  }
 })
     .then((unlisten) => {
       if (appExiting) {
         unlisten();
         return;
       }
-      appFocusUnlisten = unlisten;
+      petCountUnlisten = unlisten;
     })
     .catch((error) => {
-      console.error("监听应用焦点失败：", error);
-      diagnosticLog("app focus listener failed", {
+      console.error("监听宠物数量失败：", error);
+      diagnosticLog("pet count listener failed", {
         error: formatError(error),
       });
     });
