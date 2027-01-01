@@ -23,8 +23,6 @@ const petSubcategoryTabs = document.querySelector<HTMLDivElement>("#pet-subcateg
 const petCountLabel = document.querySelector<HTMLSpanElement>("#pet-count-label");
 const petCountInput = document.querySelector<HTMLInputElement>("#pet-count");
 const addPetsButton = document.querySelector<HTMLButtonElement>("#add-pets");
-const importPetButton = document.querySelector<HTMLButtonElement>("#import-pet-image");
-const petImageInput = document.querySelector<HTMLInputElement>("#pet-image-input");
 const closeAddPanelButton = document.querySelector<HTMLButtonElement>("#close-add-panel");
 const closeMenuButton = document.querySelector<HTMLButtonElement>("#close-menu");
 const quitAppButton = document.querySelector<HTMLButtonElement>("#quit-app");
@@ -1927,45 +1925,6 @@ async function openMenuAt(pointerX: number, pointerY: number) {
   diagnosticLog("openMenuAt done");
 }
 
-function readImageFile(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(reader.error ?? new Error("读取图片失败"));
-    reader.readAsDataURL(file);
-  });
-}
-
-function resizeImageDataUrl(dataUrl: string, maxSize = 512): Promise<string> {
-  return new Promise((resolve) => {
-    const image = new Image();
-    image.onload = () => {
-      const largestSide = Math.max(image.width, image.height);
-      const scale = Math.min(1, maxSize / largestSide);
-
-      if (scale === 1) {
-        resolve(dataUrl);
-        return;
-      }
-
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.max(1, Math.round(image.width * scale));
-      canvas.height = Math.max(1, Math.round(image.height * scale));
-      const context = canvas.getContext("2d");
-
-      if (!context) {
-        resolve(dataUrl);
-        return;
-      }
-
-      context.drawImage(image, 0, 0, canvas.width, canvas.height);
-      resolve(canvas.toDataURL("image/png"));
-    };
-    image.onerror = () => resolve(dataUrl);
-    image.src = dataUrl;
-  });
-}
-
 function setExpression(index: number, animate = true) {
   currentExpression =
       ((index % petExpressions.length) + petExpressions.length) %
@@ -2536,66 +2495,6 @@ addPetsButton?.addEventListener("click", async () => {
       elapsedMs: Math.round(performance.now() - operationStarted),
       success,
     });
-  }
-});
-
-importPetButton?.addEventListener("click", () => {
-  if (!petImageInput) return;
-
-  petImageInput.value = "";
-  petImageInput.click();
-});
-
-petImageInput?.addEventListener("change", async () => {
-  const file = petImageInput.files?.[0];
-  if (!file) return;
-
-  if (!file.type.startsWith("image/")) {
-    showToast("请选择图片文件");
-    return;
-  }
-
-  diagnosticLog("import image change", {
-    fileName: file.name,
-    fileType: file.type,
-    fileSize: file.size,
-  });
-
-  try {
-    const dataUrl = await resizeImageDataUrl(await readImageFile(file), 512);
-    diagnosticLog("import image data ready", {
-      dataUrlLength: dataUrl.length,
-    });
-    diagnosticLog("spawn_pets invoke start", {
-      source: "import-image",
-      count: 1,
-      imageIndex: 0,
-      imageDataLength: dataUrl.length,
-    });
-    const labels = await withTimeout(
-        invoke<string[]>("spawn_pets", {
-          count: 1,
-          imageIndex: 0,
-          imageData: dataUrl,
-        }),
-        30000,
-        "导入本地图片超时（30 秒），请重试或重启应用"
-    );
-    diagnosticLog("spawn_pets invoke done", {
-      source: "import-image",
-      labels,
-    });
-    showToast(`已添加 ${labels.length} 个本地图片宠物`);
-    setPanelOpen(false);
-    diagnosticLog("updatePetCount scheduled", { source: "import-image" });
-    void updatePetCount();
-  } catch (error) {
-    console.error("导入本地图片失败：", error);
-    diagnosticLog("spawn_pets invoke failed", {
-      source: "import-image",
-      error: formatError(error),
-    });
-    showToast(formatError(error));
   }
 });
 
