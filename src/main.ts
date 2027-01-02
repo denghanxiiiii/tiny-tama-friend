@@ -16,6 +16,7 @@ declare global {
 
 const appWindow = getCurrentWindow();
 const isMacOS = /Mac/i.test(navigator.platform || navigator.userAgent);
+const isWindows = /Win/i.test(navigator.platform || navigator.userAgent);
 const pet = document.querySelector<HTMLDivElement>("#pet");
 const petImage = document.querySelector<HTMLImageElement>(".pet-image");
 const addPanel = document.querySelector<HTMLElement>("#add-panel");
@@ -1121,7 +1122,7 @@ async function initializePetRegistry() {
     setExpression(mainEntry.imageIndex, false);
   }
 
-  if (visibleOtherCount > 0) {
+  if (!isWindows && visibleOtherCount > 0) {
     const restoreEntries = petRegistry.filter(
         (entry) => entry.label !== "main" && !entry.hidden
     );
