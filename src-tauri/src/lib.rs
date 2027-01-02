@@ -9,9 +9,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
-const PET_WINDOW_WIDTH: f64 = 340.0;
-const PET_WINDOW_HEIGHT: f64 = 340.0;
-const PET_WINDOW_MARGIN: f64 = 100.0;
+const PET_WINDOW_WIDTH: f64 = 300.0;
+const PET_WINDOW_HEIGHT: f64 = 300.0;
+const PET_WINDOW_MARGIN: f64 = 80.0;
 const PET_HIT_PADDING: f64 = 6.0;
 const MAX_PETS_PER_ADD: usize = 100;
 const PET_IMAGE_COUNT: usize = 113;

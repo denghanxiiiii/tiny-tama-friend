@@ -14,8 +14,8 @@
     "windows": [
       {
         "title": "TinyTama Friend",
-        "width": 340,
-        "height": 340,
+        "width": 300,
+        "height": 300,
         "resizable": false,
         "decorations": false,
         "transparent": true,

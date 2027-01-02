@@ -375,7 +375,7 @@ const PET_BASE_SIZE = 140;
 const PET_MIN_SCALE = 60;
 const PET_MAX_SCALE = 170;
 const PET_SCALE_STEP = 10;
-const PET_WINDOW_MARGIN = 100;
+const PET_WINDOW_MARGIN = 80;
 const PET_MIN_SIZE = Math.round((PET_BASE_SIZE * PET_MIN_SCALE) / 100);
 const PET_MAX_SIZE = Math.round((PET_BASE_SIZE * PET_MAX_SCALE) / 100);
 
