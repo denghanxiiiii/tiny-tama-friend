@@ -787,7 +787,7 @@ fn write_pet_backup(app: AppHandle, snapshot: String) -> Result<String, String> 
 }
 
 #[tauri::command]
-fn open_emoji_settings(app: AppHandle) -> Result<(), String> {
+async fn open_emoji_settings(app: AppHandle) -> Result<(), String> {
     if let Some(window) = app.get_webview_window("emoji-settings") {
         let _ = window.show();
         let _ = window.set_focus();
