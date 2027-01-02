@@ -1,6 +1,6 @@
 [package]
 name = "tinytama-friend"
-version = "0.1.3"
+version = "0.1.4"
 description = "TinyTama Friend desktop pet"
 authors = ["TinyTama Friend"]
 edition = "2024"

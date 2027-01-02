@@ -346,6 +346,7 @@ interface EmojiSettings {
 interface PetRegistryEntry {
   id: string;
   label: string;
+  name?: string;
   imageIndex: number;
   hidden: boolean;
   createdAt: number;
@@ -857,6 +858,10 @@ function readPetRegistry(): {
       entries.push({
         id,
         label: entry.label,
+        name:
+            typeof entry.name === "string" && entry.name.trim().length > 0
+                ? entry.name.trim().slice(0, 20)
+                : undefined,
         imageIndex:
             typeof entry.imageIndex === "number" &&
             Number.isFinite(entry.imageIndex) &&
@@ -894,7 +899,12 @@ function savePetRegistry(): void {
   }
 }
 
-function getPetNameForLabel(label: string): string {
+function getRegistryPetName(label: string): string | null {
+  const entry = readPetRegistry().entries.find((item) => item.label === label);
+  return entry?.name ?? null;
+}
+
+function getGrowthPetNameForLabel(label: string): string {
   try {
     const raw = window.localStorage.getItem(`tinytama.petGrowth.${label}`);
     if (raw) {
@@ -907,6 +917,42 @@ function getPetNameForLabel(label: string): string {
     // 读取失败时使用默认名称。
   }
   return defaultPetNameForLabel(label);
+}
+
+function getPetNameForLabel(label: string): string {
+  return getRegistryPetName(label) ?? getGrowthPetNameForLabel(label);
+}
+
+function syncGrowthNameFromRegistry(): void {
+  const registryName = getRegistryPetName(appWindow.label);
+  if (!registryName || registryName === growthData.name) return;
+  growthData.name = registryName;
+  saveGrowthData();
+}
+
+function savePetNameForLabel(label: string, name: string): void {
+  refreshPetRegistry();
+  const entry = petRegistry.find((item) => item.label === label);
+  if (!entry || entry.name === name) return;
+  entry.name = name;
+  savePetRegistry();
+}
+
+function commitGrowthName(): boolean {
+  const inputName = growthNameInput?.value.trim().slice(0, 20) ?? "";
+  const nextName = inputName || growthData.name;
+  if (!nextName) return false;
+
+  const changed = nextName !== growthData.name;
+  if (changed) {
+    growthData.name = nextName;
+    addGrowthRecord(`改名为「${nextName}」`);
+  }
+  saveGrowthData();
+  savePetNameForLabel(appWindow.label, nextName);
+  if (growthNameInput) growthNameInput.value = nextName;
+  if (changed) renderPetList();
+  return changed;
 }
 
 function collectPetBackupSnapshot(): PetBackupSnapshot {
@@ -981,6 +1027,7 @@ function registerPetLabels(labels: string[], imageIndex: number) {
     petRegistry.push({
       id: createPetId(),
       label,
+      name: getGrowthPetNameForLabel(label),
       imageIndex,
       hidden: false,
       createdAt: Date.now(),
@@ -1037,6 +1084,7 @@ async function initializePetRegistry() {
     petRegistry.push({
       id: createPetId(),
       label,
+      name: getGrowthPetNameForLabel(label),
       imageIndex: label === appWindow.label ? currentExpression : 0,
       hidden: false,
       createdAt: Date.now(),
@@ -1047,10 +1095,15 @@ async function initializePetRegistry() {
     petRegistry.unshift({
       id: createPetId(),
       label: "main",
+      name: getGrowthPetNameForLabel("main"),
       imageIndex: currentExpression,
       hidden: false,
       createdAt: Date.now(),
     });
+  }
+
+  for (const entry of petRegistry) {
+    if (!entry.name) entry.name = getGrowthPetNameForLabel(entry.label);
   }
 
   const mainEntry = petRegistry.find((entry) => entry.label === "main");
@@ -1107,6 +1160,7 @@ async function initializePetRegistry() {
       petRegistry.unshift({
         id: createPetId(),
         label: "main",
+        name: getGrowthPetNameForLabel("main"),
         imageIndex: currentExpression,
         hidden: false,
         createdAt: Date.now(),
@@ -1212,6 +1266,7 @@ async function restoreHiddenPet(id: string) {
 async function hideCurrentPet() {
   if (appExiting) return;
 
+  commitGrowthName();
   refreshPetRegistry();
   const entry = petRegistry.find((item) => item.label === appWindow.label);
   if (!entry) return;
@@ -3465,20 +3520,12 @@ growthNameInput?.addEventListener("keydown", (event) => {
 });
 
 growthNameInput?.addEventListener("change", () => {
-  const nextName = growthNameInput.value.trim().slice(0, 20);
-  if (!nextName) {
+  const changed = commitGrowthName();
+  if (!changed) {
     growthNameInput.value = growthData.name;
     return;
   }
-  if (nextName === growthData.name) {
-    growthNameInput.value = nextName;
-    return;
-  }
-  growthData.name = nextName;
-  addGrowthRecord(`改名为「${nextName}」`);
-  saveGrowthData();
   updateGrowthProfileUI();
-  renderPetList();
   void backupPetData({ force: true });
 });
 
@@ -3579,6 +3626,7 @@ quitAppButton?.addEventListener("click", async () => {
   if (appExiting) return;
 
   appExiting = true;
+  commitGrowthName();
   saveGrowthData();
   diagnosticLog("quit app click");
 
@@ -3715,10 +3763,11 @@ if (isSleeping) {
 }
 updateSleepButton();
 collectNewGrowthMilestones();
+syncGrowthNameFromRegistry();
 updateGrowthProfileUI();
 saveGrowthData();
 startCompanionTimer();
-window.addEventListener("beforeunload", () => saveGrowthData());
+window.addEventListener("beforeunload", () => commitGrowthName());
 
 refreshPetRegistry();
 renderPetList();
