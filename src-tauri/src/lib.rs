@@ -506,6 +506,21 @@ async fn spawn_pets(
         return Err(format!("单次最多添加 {} 个宠物", MAX_PETS_PER_ADD));
     }
 
+    #[cfg(target_os = "windows")]
+    {
+        return create_pet_windows(
+            &app,
+            &window,
+            &caller_label,
+            count,
+            image_index,
+            image_data,
+            started,
+        );
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
     let (tx, mut rx) = tauri::async_runtime::channel(1);
     let app_for_main = app.clone();
     let window_for_main = window.clone();
@@ -551,6 +566,7 @@ async fn spawn_pets(
             );
             Err("创建桌宠窗口任务被取消".into())
         }
+    }
     }
 }
 
@@ -891,7 +907,15 @@ pub fn run() {
 
             diag_log!(app.handle(), "main", "app started");
             spawn_initial_pets(app.handle());
+
+            #[cfg(not(target_os = "windows"))]
             start_pet_hit_test_loop(app.handle().clone());
+
+            #[cfg(target_os = "windows")]
+            for (_, window) in app.webview_windows() {
+                let _ = window.set_ignore_cursor_events(false);
+            }
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
